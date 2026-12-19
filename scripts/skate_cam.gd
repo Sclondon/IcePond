@@ -1,0 +1,52 @@
+class_name SkateCam
+extends Camera3D
+## Follows the skater round the planet: behind the way it's going, its up the planet's up
+## under the skater (eased, so going over the curve rolls the view smoothly, as in a Mario
+## Galaxy planet), looking a little ahead and down so the curve of the world shows.
+
+@export var distance := 6.0
+@export var lift := 3.3
+## Where it looks: this far above the skater and this far ahead of it (metres).
+@export var aim_up := 0.5
+@export var aim_ahead := 0.0
+## How quickly it swings round behind, and how quickly its up follows (per second).
+@export var follow := 1.8
+@export var up_follow := 3.0
+
+var skater: Skater
+var _up := Vector3.UP
+var _behind := Vector3.BACK
+
+
+func snap() -> void:
+	_up = skater.up
+	_behind = -skater.travel()
+	_place()
+
+
+func _physics_process(delta: float) -> void:
+	if skater == null:
+		return
+	_up = _up.slerp(skater.up, 1.0 - exp(-up_follow * delta)).normalized()
+	var heading := skater.travel()
+	if skater.speed() > 1.5:
+		heading = skater.vel.normalized()
+	var want := -heading
+	if skater.mode == Skater.Mode.SPIN or skater.mode == Skater.Mode.SPIN_IN or skater.mode == Skater.Mode.SPIN_OUT:
+		want = _behind      # hold still while it spins
+	want = (want - _up * want.dot(_up)).normalized()
+	var b := (_behind - _up * _behind.dot(_up))
+	if b.length() < 0.01:
+		b = want
+	_behind = b.normalized().slerp(want, 1.0 - exp(-follow * delta)).normalized()
+	_place()
+
+
+func _place() -> void:
+	var portrait := get_viewport().get_visible_rect().size.aspect() < 1.0
+	var far := distance * (1.1 if portrait else 1.0)
+	var target := skater.global_position + _up * aim_up - _behind * aim_ahead
+	global_position = skater.global_position + _behind * far + _up * lift
+	look_at(target, _up)
+	keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
+	fov = 68.0 if portrait else 55.0

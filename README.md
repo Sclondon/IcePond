@@ -1,0 +1,54 @@
+# Ice Pond (placeholder name)
+
+A penguin ice skating on a frozen pond on a little snowy planet in space, after the feel of Mario Galaxy 2's
+skating (gliding momentum, wide carves, gentle push strides, spins and jumps; our own game, art and sound).
+Sister project of Fish & Slips (`../new-game-project`): the penguin, its rig, its cel shader and its textures are
+copied from there. Godot 4.7+ (runs on 4.8), GL Compatibility, Jolt, phone first (portrait), local repo only, not on
+the arcade.
+
+## Play
+
+`Play_Ice_Pond.bat`, or `godot --path . res://scenes/main.tscn`.
+
+| On screen | Keys | Pad | What |
+| --- | --- | --- | --- |
+| stick (left half, wherever the thumb lands) | WASD / arrows | left stick | skate that way; holding it pushes strides, steering carves |
+| big button (a leap) | Space | A | jump: forward = axel (1.5 turns, lands backward); backward = toe loop, or salchow while carving |
+| spiral | E | X | spin on the spot, as long as it's held (at least 1 s) |
+| two arrows | Q | Y | turn round between forward and backward skating |
+| blade with spray | Shift | B | hockey stop |
+
+Skating off the ice onto the snow works, but slowly (more drag). Hitting a tree fast knocks the penguin over.
+
+## What's in it
+
+- `scenes/main.tscn` + `scripts/main.gd`: builds the scene in code: space sky, sun and fill light, the planet
+  (`models/pond/pond.glb`) with the snow and ice materials and trimesh collision, 16 decorated trees, the skater,
+  the camera, falling snow, the on-screen controls, and the live scratch texture.
+- `scripts/skater.gd` (`Skater`): the skating controller on the sphere. `scripts/skater_anim.gd` builds its
+  AnimationTree. `scripts/skate_cam.gd` the follow camera. `scripts/touch_controls.gd`, `scripts/controls.gd`
+  the controls. `scripts/planet.gd` the planet's size, the pond's outline and the ice texture map.
+- `shaders/ice.gdshader` (the ice), `shaders/snow.gdshader` (snow, triplanar copy of Fish & Slips'),
+  `shaders/space_sky.gdshader`, `shaders/penguin_cel.gdshader` (Fish & Slips', unchanged). With the trees'
+  GameCommon ornaments and lights that is the whole shader list.
+- Models (all Blender, editable `.blend` in `blend/`):
+  - `tools/build_skater.py` -> `models/penguin/penguin_skater.glb`: the gentoo with skates and 27 clips.
+    `tools/look_skater.py` renders a sheet of key poses from four sides.
+  - `tools/build_pond.py` -> `models/pond/pond.glb`: planet, pond basin, ice shell, banks, rocks, frozen things.
+    `tools/pond_look.gd` checks and pictures it.
+  - `tools/build_trees.py` -> `models/trees/tree_[abc].glb` + `trees.json`; `scripts/decorated_tree.gd`
+    (`DecoratedTree`) hangs GameCommon ornaments and Christmas lights on them. `tests/tree_look.gd`.
+- `tools/make_ice_textures.gd` paints `textures/ice/ice_marks.png` (cracks, bubbles, frost, powder) and `noise.png`.
+
+## Commands
+
+```sh
+G="/c/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"
+"$G" --headless --path . --import
+"$G" --headless --path . --audio-driver Dummy --fixed-fps 60 -s res://tests/moves_probe.gd     # each move's facing
+"$G" --headless --path . --audio-driver Dummy -s res://tests/root_motion_probe.gd             # clips' root turns
+"$G" --path . --audio-driver Dummy --position 400,1500 --resolution 450x800 res://scenes/main.tscn -- --demo --shot=out.png --frames=300
+"/c/Program Files/Blender Foundation/Blender 4.3/blender.exe" -b blend/penguin_gentoo_source.blend --python tools/build_skater.py -- --check
+```
+
+`--demo` steers the penguin by itself; `--shot=<png> --frames=<n>` saves a picture and quits.
