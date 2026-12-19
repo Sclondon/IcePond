@@ -1,4 +1,4 @@
-# Ice Pond (placeholder name)
+# Waddle Waltz (repo and folder: IcePond / ice-pond)
 
 A penguin ice skating on a frozen pond on a little snowy planet in space, after the feel of Mario Galaxy 2's
 skating (gliding momentum, wide carves, gentle push strides, spins and jumps; our own game, art and sound).
