@@ -10,8 +10,12 @@ from mathutils import Vector
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = args[0] if args else os.path.join(os.path.dirname(bpy.data.filepath), "..", "skater_look.png")
 POSES = [a.split(":") for a in args[1:]] or [
-    ("idle", 0), ("stride", 6), ("carve_l", 4), ("back_stride", 6), ("turn_fb", 8), ("stop", 12),
-    ("axel_takeoff", 6), ("axel_air", 9), ("axel_land", 3), ("spin", 2), ("fall", 19)]
+    ("idle", 0), ("snow_idle", 16), ("waddle", 5), ("waddle_run", 3), ("glide", 0), ("carve_l", 4),
+    ("stop", 12), ("axel_air", 9), ("axel3_air", 12), ("axel3_land", 6), ("spin", 2), ("hop_air", 2)]
+# one hat at a time: the plain beanie is hidden so the bobble one shows with the earmuffs and scarf
+for name in ("beanie",):
+    if name in bpy.data.objects:
+        bpy.data.objects[name].hide_render = True
 SIZE = 260
 scene = bpy.context.scene
 scene.render.engine = "BLENDER_WORKBENCH"
@@ -28,12 +32,8 @@ for m in bpy.data.materials:        # workbench shows the material's viewport co
         m.diffuse_color = (0.12, 0.13, 0.16, 1)
     elif m.name == "clothes":
         m.diffuse_color = (0.75, 0.2, 0.2, 1)
-    elif m.name == "skate_steel":
-        m.diffuse_color = (0.8, 0.85, 0.9, 1)
-    elif m.name == "skate_red":
-        m.diffuse_color = (0.7, 0.1, 0.1, 1)
-# a ground plate at the ice
-bpy.ops.mesh.primitive_plane_add(size=3, location=(0, 0, -0.775))
+# a ground plate at the ice (the bare soles)
+bpy.ops.mesh.primitive_plane_add(size=3, location=(0, 0, -0.70))
 plate = bpy.context.object
 pm = bpy.data.materials.new("ice_plate")
 pm.diffuse_color = (0.55, 0.75, 0.85, 1)

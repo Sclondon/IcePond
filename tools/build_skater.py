@@ -1,16 +1,24 @@
-"""The skating penguin: Fish & Slips' gentoo (its body, rig and scarf, copied into
-blend/penguin_gentoo_source.blend; the original there is never touched), with a pair of
-skates on its feet and every skating clip keyframed on its rig.
+"""The skating penguin: Fish & Slips' gentoo (its body, rig and clothes, copied into
+blend/penguin_gentoo_source.blend; the original there is never touched), sliding on its bare
+feet (no skates: the user, 2026-12-19, "They shouldnt be wearing skates"), with every skating
+clip and the snow waddle keyframed on its rig.
 
     blender -b blend/penguin_gentoo_source.blend --python tools/build_skater.py [-- --check]
 
-Saves blend/penguin_skater.blend (editable) and models/penguin/penguin_skater.glb.
---check also prints, for every clip, flipper points found inside the torso and blade points
-below the ice, and checks the skates for inside-out faces.
+Saves blend/penguin_skater.blend (editable) and models/penguin/penguin_skater.glb. The version
+with skates is retired in blend/retired/ and models/penguin/retired/.
+--check also prints, for every clip, flipper points found inside the torso, how far the feet
+go below the ice, and hat/earmuff points inside the head; and checks the clothes for
+inside-out faces.
 
-Axes are Blender's: x to the penguin's right, +y forward (Godot -Z), z up. The sole rests at
-z = -0.70; the blades' edges reach BLADE_BOTTOM, which is where the ice is. The game puts the
-model that far above the ice.
+Clothes (the user: "earmuffs beanies or scarves but no sweaters"): scarf, earmuffs, beanie,
+beanie_bobble, each its own mesh on the clothes material (the code toggles them by name and
+colours each with the cel shader's pattern). Fish & Slips' jumper, goggles and cape stay in
+the source blend, unused.
+
+Axes are Blender's: x to the penguin's right, +y forward (Godot -Z), z up. The soles rest at
+GROUND, which is where the ice is; the game puts the model that far above the ice
+(MODEL_LIFT, printed at the end).
 
 How the clips work (see CLAUDE.md, "Decision: skating clips"): every bone is keyed on every
 frame from a pose spec (pose()). The root bone carries the whole body's turns (turn-arounds,
@@ -27,9 +35,8 @@ ROOT = os.path.dirname(HERE)
 CHECK = "--check" in sys.argv
 FPS = 24
 GROUND = -0.70
-BLADE_H = 0.075
-BLADE_BOTTOM = GROUND - BLADE_H
 TURNOUT = 18.0      # degrees the feet point out at rest; the clips straighten them
+FOOT_ROLL = 0.3     # bare feet slide flat: edge rolls from the skate poses are cut to this much
 
 
 def rx(d):
@@ -60,7 +67,7 @@ def lerp(a, b, k):
 
 # ------------------------------------------------------------------ scene clean-up
 
-KEEP = {"penguin", "scarf", "penguin_rig"}
+KEEP = {"penguin", "scarf", "earmuffs", "hat", "penguin_rig"}     # not jumper, goggles, cape, skeleton
 for ob in list(bpy.data.objects):
     if ob.name not in KEEP:
         bpy.data.objects.remove(ob, do_unlink=True)
@@ -75,117 +82,51 @@ rig.animation_data_create()
 bpy.context.scene.render.fps = FPS
 
 
-# ------------------------------------------------------------------ the skates
+# ------------------------------------------------------------------ the clothes
 
-def foot_sole(tag):
-    """Where the sole of one foot is: its middle, the way it points, half its length and width."""
-    gi = body_ob.vertex_groups["foot_" + tag].index
-    pts = []
-    for v in body_ob.data.vertices:
-        w = next((g.weight for g in v.groups if g.group == gi), 0.0)
-        if w > 0.6 and v.co.z < GROUND + 0.035:
-            pts.append(v.co.copy())
-    b = bones["foot_" + tag]
-    d = Vector((b.tail_local.x - b.head_local.x, b.tail_local.y - b.head_local.y, 0)).normalized()
-    side = Vector((d.y, -d.x, 0))
-    mid = sum(pts, Vector()) / len(pts)
-    along = [(p - mid).dot(d) for p in pts]
-    across = [(p - mid).dot(side) for p in pts]
-    centre = mid + d * (max(along) + min(along)) / 2 + side * (max(across) + min(across)) / 2
-    return Vector((centre.x, centre.y, GROUND)), d, (max(along) - min(along)) / 2, (max(across) - min(across)) / 2
-
-
-def material(name, colour, metal, rough):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    bsdf.inputs["Base Color"].default_value = (*colour, 1.0)
-    bsdf.inputs["Metallic"].default_value = metal
-    bsdf.inputs["Roughness"].default_value = rough
-    return m
+def loose_pieces(bm):
+    """The vertex sets of a bmesh's loose parts."""
+    left, out = set(bm.verts), []
+    while left:
+        seed = left.pop()
+        piece, todo = {seed}, [seed]
+        while todo:
+            v = todo.pop()
+            for e in v.link_edges:
+                o = e.other_vert(v)
+                if o not in piece:
+                    piece.add(o)
+                    todo.append(o)
+        left -= piece
+        out.append(piece)
+    return out
 
 
-STEEL = material("skate_steel", (0.78, 0.82, 0.88), 0.9, 0.22)
-LEATHER = material("skate_red", (0.72, 0.10, 0.12), 0.0, 0.6)
-
-
-def add_box(bm, centre, d, side, half_len, half_wide, z0, z1):
-    out = []
-    for a in (-1, 1):
-        for s in (-1, 1):
-            for z in (z0, z1):
-                out.append(bm.verts.new(centre + d * a * half_len + side * s * half_wide + Vector((0, 0, z - centre.z))))
-    idx = lambda a, s, z: out[((a > 0) * 2 + (s > 0)) * 2 + (z > 0)]
-    faces = [((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)), ((-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)),
-             ((-1, -1, 0), (1, -1, 0), (1, -1, 1), (-1, -1, 1)), ((-1, 1, 0), (-1, 1, 1), (1, 1, 1), (1, 1, 0)),
-             ((-1, -1, 0), (-1, -1, 1), (-1, 1, 1), (-1, 1, 0)), ((1, -1, 0), (1, 1, 0), (1, 1, 1), (1, -1, 1))]
-    made = []
-    for f in faces:
-        made.append(bm.faces.new([idx(*c) for c in f]))
-    return made
-
-
-def blade_outline(half_len):
-    """(along, up) round the blade's side: a long gently rocked edge, the toe curling up."""
-    pts = []
-    n = 14
-    for i in range(n + 1):      # the running edge, heel to toe, rocked
-        a = lerp(-half_len, half_len * 0.86, i / n)
-        rock = 0.006 * (a / half_len) ** 2
-        pts.append((a, BLADE_BOTTOM + rock))
-    for i in range(1, 6):        # the toe curl
-        t = i / 5 * math.pi * 0.75
-        r = 0.032
-        cx, cz = half_len * 0.86, BLADE_BOTTOM + r
-        pts.append((cx + math.sin(t) * r, cz - math.cos(t) * r))
-    pts.append((half_len * 0.80, GROUND - 0.018))
-    pts.append((-half_len, GROUND - 0.018))
-    return pts
-
-
-def make_skate(tag):
-    centre, d, half_len, half_wide = foot_sole(tag)
-    side = Vector((d.y, -d.x, 0))
+def make_beanies():
+    """Fish & Slips' hat is a beanie with a bobble: kept as beanie_bobble, and a copy without the
+    bobble and its stem (the loose parts weighted to bobble_1) as beanie."""
+    hat = bpy.data.objects["hat"]
+    hat.name = "beanie_bobble"
+    hat.data.name = "beanie_bobble"
+    plain = hat.copy()
+    plain.data = hat.data.copy()
+    plain.name = "beanie"
+    plain.data.name = "beanie"
+    bpy.context.collection.objects.link(plain)
+    gi = plain.vertex_groups["bobble_1"].index
     bm = bmesh.new()
-    # the holder: a red plate under the sole and two posts down to the blade
-    plate = add_box(bm, centre, d, side, half_len * 0.82, half_wide * 0.55, GROUND - 0.018, GROUND + 0.004)
-    posts = []
-    for a in (-0.62, 0.55):
-        posts += add_box(bm, centre + d * a * half_len, d, side, 0.022, 0.016, GROUND - 0.03, GROUND - 0.017)
-    for f in plate + posts:
-        f.material_index = 1
-    # the blade: its outline extruded 12 mm thick
-    t = 0.006
-    ring_a, ring_b = [], []
-    for a, z in blade_outline(half_len * 0.95):
-        p = centre + d * a
-        ring_a.append(bm.verts.new(Vector((p.x, p.y, z)) - side * t))
-        ring_b.append(bm.verts.new(Vector((p.x, p.y, z)) + side * t))
-    n = len(ring_a)
-    blade = [bm.faces.new(ring_a), bm.faces.new(list(reversed(ring_b)))]
-    for i in range(n):
-        j = (i + 1) % n
-        blade.append(bm.faces.new([ring_a[i], ring_b[i], ring_b[j], ring_a[j]]))
-    for f in blade:
-        f.material_index = 0
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
-    me = bpy.data.meshes.new("skate_" + tag)
-    bm.to_mesh(me)
+    bm.from_mesh(plain.data)
+    deform = bm.verts.layers.deform.verify()
+    gone = [v for piece in loose_pieces(bm) if any(v[deform].get(gi, 0.0) > 0.0 for v in piece) for v in piece]
+    bmesh.ops.delete(bm, geom=gone, context="VERTS")
+    bm.to_mesh(plain.data)
     bm.free()
-    me.materials.append(STEEL)
-    me.materials.append(LEATHER)
-    ob = bpy.data.objects.new("skate_" + tag, me)
-    bpy.context.collection.objects.link(ob)
-    ob.vertex_groups.new(name="foot_" + tag).add(list(range(len(me.vertices))), 1.0, "REPLACE")
-    ob.parent = rig
-    ob.modifiers.new("Armature", "ARMATURE").object = rig
-    return ob
+    return [plain, hat]
 
 
-SKATES = [make_skate("r"), make_skate("l")]
-
+CLOTHES = [bpy.data.objects["scarf"], bpy.data.objects["earmuffs"]] + make_beanies()
+HEAD_WEAR = [o for o in CLOTHES if o.name in ("earmuffs", "beanie", "beanie_bobble")]
+FOOT_VERTS = None   # set in check_clips
 
 def inside_out(ob):
     """Faces whose normal points into their own closed part (a ray out along it crosses the
@@ -279,7 +220,7 @@ def moves(p):
     m = {}
     m["root"] = about((0, 0, 0), rz(p["yaw"]))
     body = (Matrix.Translation((p["sway"], p["fwd"], -p["drop"]))
-            @ about((0, 0, BLADE_BOTTOM), ry(p["roll"]))
+            @ about((0, 0, GROUND), ry(p["roll"]))
             @ about((0, 0, -0.45), rz(p["byaw"]) @ rx(-p["lean"])))
     m["body"] = m["root"] @ body
     m["neck"] = m["body"] @ about(HEAD["neck"], rz(p["neck_yaw"]) @ rx(p["neck"]))
@@ -290,7 +231,7 @@ def moves(p):
         q = rz(s * f["twist"]) @ rx(f["sweep"]) @ ry(-s * f["spread"])
         m["flipper_" + tag] = m["neck"] @ about(HEAD["flipper_" + tag], q)
         ft = p["foot_" + tag]
-        q = (rz(-s * ft["yaw"]) @ rx(-ft["pitch"]) @ ry(-s * ft["roll"]) @ rz(s * TURNOUT))
+        q = (rz(-s * ft["yaw"]) @ rx(-ft["pitch"]) @ ry(-s * ft["roll"] * FOOT_ROLL) @ rz(s * TURNOUT))
         base = m["body"] if p["follow"] else m["root"]
         m["foot_" + tag] = base @ Matrix.Translation((s * ft["x"], ft["y"], ft["z"])) @ about(HEAD["foot_" + tag], q)
     return m
@@ -322,6 +263,49 @@ def apply(p):
         pb.location = loc
 
 
+FOOT_OWNER = None
+
+
+def foot_lows():
+    """The lowest point of each foot (the body's points owned by foot_r / foot_l) as posed now."""
+    global FOOT_OWNER
+    if FOOT_OWNER is None:
+        names = {g.index: g.name for g in body_ob.vertex_groups}
+        FOOT_OWNER = {}
+        for v in body_ob.data.vertices:
+            best = max(v.groups, key=lambda g: g.weight, default=None)
+            if best and names[best.group] in ("foot_r", "foot_l"):
+                FOOT_OWNER[v.index] = names[best.group][-1]
+    bpy.context.view_layer.update()
+    ev = body_ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    em = ev.to_mesh()
+    low = {"r": 9.0, "l": 9.0}
+    for i, tag in FOOT_OWNER.items():
+        low[tag] = min(low[tag], em.vertices[i].co.z)
+    ev.to_mesh_clear()
+    return low
+
+
+def pose_on_ice(p):
+    """Poses p, then lifts any foot whose sole went below the ice so it just touches (bare feet
+    can't dig in the way a blade's edge did). Feet off the ice are left alone."""
+    act = rig.animation_data.action
+    rig.animation_data.action = None      # so the keys already made don't overwrite the pose
+    try:
+        apply(p)
+        for _ in range(3):
+            low = foot_lows()
+            fix = {t: GROUND - z for t, z in low.items() if z < GROUND - 0.0003}
+            if not fix:
+                return
+            p = dict(p)
+            for tag, dz in fix.items():
+                p["foot_" + tag] = dict(p["foot_" + tag], z=p["foot_" + tag]["z"] + dz)
+            apply(p)
+    finally:
+        rig.animation_data.action = act
+
+
 def make_clip(name, frames, at, loop):
     """frames: how many; at(f) gives the pose spec at frame f. A looping clip's last key is its first."""
     act = bpy.data.actions.new(name)
@@ -330,7 +314,7 @@ def make_clip(name, frames, at, loop):
     LAST_Q.clear()
     last = frames if loop else frames - 1
     for f in range(0, last + 1):
-        apply(at(f % frames if loop and f == frames else f) if not loop else at(f))
+        pose_on_ice(at(f % frames if loop and f == frames else f) if not loop else at(f))
         for pb in rig.pose.bones:
             pb.keyframe_insert("rotation_quaternion", frame=f, group=pb.name)
             pb.keyframe_insert("location", frame=f, group=pb.name)
@@ -505,22 +489,36 @@ def tight(p, k):
     return p
 
 
-def landing_pose(arm_up):
-    """Landing backward on the right blade, the left leg stretched out behind, flippers wide."""
-    fl = flip_spec(70, 4) if not arm_up else flip_spec(110, 10)
-    return P(lean=14, drop=0.07, neck=-8, head=-6, head_yaw=10, fr=flip_spec(70, 4), fl=fl,
-             foot_r=foot_spec(x=0.04, roll=-6), foot_l=foot_spec(x=0.04, y=-0.30, z=0.14, pitch=30, yaw=10))
+AXELS = {"axel": 0.0, "axel2": 0.5, "axel3": 1.0}     # how big: the double and triple crouch and land deeper
+
+
+def landing_pose(arm_up, big=0.0):
+    """Landing backward on the right foot, the left leg stretched out behind, flippers wide.
+    big (0..1): the triple's landing, deeper knees, flippers further out."""
+    fl = flip_spec(70 + 20 * big, 4) if not arm_up else flip_spec(110, 10)
+    return P(lean=14 + 5 * big, drop=0.07 + 0.05 * big, neck=-8, head=-6, head_yaw=10, fr=flip_spec(70 + 20 * big, 4),
+             fl=fl, foot_r=foot_spec(x=0.04, roll=-6),
+             foot_l=foot_spec(x=0.04, y=-0.30 - 0.04 * big, z=0.14, pitch=30, yaw=10))
+
+
+def ready_pose():
+    """Where every axel landing ends: gliding backward, knees bent and weight back, ready to go
+    straight into the next takeoff (the game chains jumps off a landing)."""
+    p = back_glide(0)
+    p.update(drop=0.10, lean=12, fr=flip_spec(46, -10), fl=flip_spec(46, -10))
+    return p
 
 
 def takeoff(kind):
     def at(f):
         k = f / 7.0
-        if kind == "axel":
+        if kind in AXELS:
+            big = AXELS[kind]
             base = glide(0)
             crouch = math.sin(math.pi * min(1.0, k / 0.75))
             kick = sm((k - 0.55) / 0.45)
             p = dict(base)
-            p.update(drop=lerp(0.05, 0.14, crouch) - 0.10 * kick, lean=lerp(10, 18, crouch) - 10 * kick,
+            p.update(drop=lerp(0.05, 0.14 + 0.03 * big, crouch) - 0.10 * kick, lean=lerp(10, 18, crouch) - 10 * kick,
                      neck=-6, head=-4,
                      fr=flip_spec(lerp(40, 30, crouch), lerp(-6, -40, crouch) + 80 * kick),
                      fl=flip_spec(lerp(40, 30, crouch), lerp(-6, -40, crouch) + 80 * kick),
@@ -555,8 +553,9 @@ def air(kind, frames, turns):
     """The jump's flight: holds 2 frames, pulls in and turns (turns x 360 degrees left), opens
     out for the landing over the last frames, which hold the turn."""
     start = takeoff(kind)(7)
-    land = landing_pose(kind == "toe_loop")
-    land["follow"] = True
+    big = AXELS.get(kind, 0.0)
+    land = landing_pose(kind == "toe_loop", big)
+    land["follow"] = False     # feet placed from the root, as in the takeoff and landing clips
     open_at = frames - 5
 
     def at(f):
@@ -566,30 +565,39 @@ def air(kind, frames, turns):
         k_turn = min(1.0, max(0.0, k_turn))
         spin = 0.5 - 0.5 * math.cos(math.pi * k_turn)       # eases in and out
         p = tight(start, k_in)
-        p["follow"] = True
+        if big > 0.0:       # higher and tighter: stretched tall, chin in, feet drawn up
+            p["drop"] -= 0.04 * big * k_in
+            p["head"] -= 6 * big * k_in
+            p["foot_r"] = dict(p["foot_r"], z=p["foot_r"]["z"] + 0.04 * big * k_in)
+        for t in ("foot_r", "foot_l"):      # the feet rise with the body when it stretches up
+            p[t] = dict(p[t], z=p[t]["z"] + max(0.0, -p["drop"]))
+        p["follow"] = False
         p = mix(p, land, k_out)
-        p["follow"] = True
+        p["follow"] = False
         p["yaw"] = 360 * turns * spin
         return p
     return at
 
 
-def land(kind):
+def land(kind, frames=12):
+    big = AXELS.get(kind, 0.0)
+
     def at(f):
-        k = f / 11.0
-        p = landing_pose(kind == "toe_loop")
+        k = f / float(frames - 1)
+        p = landing_pose(kind == "toe_loop", big)
         absorb = math.sin(math.pi * min(1.0, k / 0.45))
-        p["drop"] += 0.07 * absorb
-        p["lean"] += 6 * absorb
+        p["drop"] += (0.07 + 0.04 * big) * absorb
+        p["lean"] += (6 + 4 * big) * absorb
         p["foot_l"]["z"] -= 0.04 * absorb
-        return mix(p, back_glide(0), sm((k - 0.6) / 0.4))
+        end = ready_pose() if kind in AXELS else back_glide(0)
+        return mix(p, end, sm((k - 0.6) / 0.4))
     return at
 
 
 def spin_pose(k_up):
     p = glide(0)
     p = mix(p, P(lean=0, drop=0.01, head=-3,
-                 fr=flip_spec(112, 18), fl=flip_spec(112, 18),
+                 fr=flip_spec(94, 24), fl=flip_spec(94, 24),
                  foot_r=foot_spec(x=-0.02), foot_l=foot_spec(x=-0.12, y=0.05, z=0.20, pitch=30, yaw=-10)), k_up)
     return p
 
@@ -639,6 +647,84 @@ def get_up(f):
     return mix(lean_in, idle(0), sm((k - 0.5) / 0.5))
 
 
+# ------------------------------------------------------------------ on snow: walking, not skating
+
+def snow_idle(f):
+    """Standing on snow: weight shifting slowly from foot to foot, flippers a little out."""
+    w = math.sin(cyc(f, 64))
+    b = math.sin(cyc(f, 32, 0.1))
+    return P(lean=3, drop=0.008 + 0.004 * b, roll=-2.5 * w, sway=-0.012 * w, head=-2 + 1.5 * b,
+             head_yaw=6 * math.sin(cyc(f, 64, 0.3)), head_roll=1.5 * w,
+             fr=flip_spec(20 + 2 * b, 4), fl=flip_spec(20 + 2 * b, 4),
+             foot_r=foot_spec(yaw=12, x=0.01), foot_l=foot_spec(yaw=12, x=0.01))
+
+
+def waddle_foot(p, step, lift):
+    """One foot through a waddle cycle (p 0..1): it swings forward, lifted a little, over the
+    first half while the other foot bears the weight, then stands and slides back under the
+    body over the second half. The root stays put; the game moves the penguin."""
+    if p < 0.5:
+        r = p / 0.5
+        return foot_spec(y=lerp(-step, step, sm(r)), z=lift * math.sin(math.pi * r), yaw=8,
+                         pitch=-8 * math.sin(math.pi * r))
+    r = (p - 0.5) / 0.5
+    return foot_spec(y=lerp(step, -step, r), yaw=8)
+
+
+def waddle_gait(n, rock, step, lift, spread, lean, bob):
+    """The penguin waddle: the body rocks over whichever foot is down, short steps, flippers out
+    for balance and swinging a little against the rock. n frames per cycle (two steps)."""
+    def at(f):
+        u = f / float(n)
+        w = math.sin(cyc(f, n))          # + while the right foot swings (weight on the left)
+        up_ = abs(math.sin(cyc(f, n)))    # highest over the standing foot
+        return P(lean=lean, drop=bob * (1.0 - up_) + 0.005, roll=-rock * w, sway=-0.035 * w * rock / 10.0,
+                 byaw=5 * math.sin(cyc(f, n, 0.25)), head_roll=0.6 * rock * w, head=-3,
+                 fr=flip_spec(spread + 6 * up_, 10 * w), fl=flip_spec(spread + 6 * up_, -10 * w),
+                 foot_r=waddle_foot(u % 1.0, step, lift), foot_l=waddle_foot((u + 0.5) % 1.0, step, lift))
+    return at
+
+
+WADDLE_N = 20          # 0.83 s a cycle
+WADDLE_RUN_N = 13      # 0.54 s
+waddle = waddle_gait(WADDLE_N, rock=10, step=0.07, lift=0.04, spread=30, lean=5, bob=0.02)
+waddle_run = waddle_gait(WADDLE_RUN_N, rock=14, step=0.10, lift=0.06, spread=48, lean=12, bob=0.03)
+
+
+def hop_crouch(k):
+    p = snow_idle(0)
+    p.update(drop=0.008 + 0.10 * k, lean=3 + 10 * k, fr=flip_spec(20 + 10 * k, -20 * k), fl=flip_spec(20 + 10 * k, -20 * k))
+    return p
+
+
+def hop_takeoff(f):
+    """A plain two-footed hop: crouch, then spring (no turn)."""
+    k = f / 5.0
+    p = hop_crouch(math.sin(math.pi * min(1.0, k / 0.7)))
+    rise = sm((k - 0.6) / 0.4)
+    p["drop"] -= 0.05 * rise
+    p["fr"] = flip_spec(lerp(p["fr"]["spread"], 60, rise), lerp(p["fr"]["sweep"], 25, rise))
+    p["fl"] = flip_spec(lerp(p["fl"]["spread"], 60, rise), lerp(p["fl"]["sweep"], 25, rise))
+    return p
+
+
+def hop_air(f):
+    b = math.sin(cyc(f, 8))
+    p = snow_idle(0)
+    p.update(drop=-0.04, lean=2, head=-5, fr=flip_spec(62 + 6 * b, 22), fl=flip_spec(62 + 6 * b, 22),
+             foot_r=foot_spec(z=0.07, pitch=12, yaw=12), foot_l=foot_spec(z=0.07, pitch=12, yaw=12))
+    return p
+
+
+def hop_land(f):
+    k = f / 7.0
+    absorb = math.sin(math.pi * min(1.0, k / 0.5))
+    p = hop_crouch(0.7 * absorb)
+    p["fr"] = flip_spec(lerp(45, 20, sm(k)), 0)
+    p["fl"] = flip_spec(lerp(45, 20, sm(k)), 0)
+    return mix(p, snow_idle(0), sm((k - 0.6) / 0.4))
+
+
 def build_clips():
     make_clip("idle", 48, idle, True)
     make_clip("glide", 48, glide, True)
@@ -653,10 +739,19 @@ def build_clips():
     make_clip("turn_bf", TURN_FRAMES, turn(back_glide, glide), False)
     make_clip("stop", 16, stop(1), False)
     make_clip("stop_back", 16, stop(-1), False)
-    for kind, frames, turns in (("axel", 18, 1.5), ("toe_loop", 14, 1.0), ("salchow", 14, 1.0)):
+    # toe loop and salchow are kept but no longer used by the game (retired: one axel button,
+    # timed again off the landing for the double and the triple)
+    for kind, frames, turns, land_n in (("axel", 18, 1.5, 12), ("axel2", 22, 2.5, 12), ("axel3", 26, 3.5, 14),
+                                        ("toe_loop", 14, 1.0, 12), ("salchow", 14, 1.0, 12)):
         make_clip(kind + "_takeoff", 8, takeoff(kind), False)
         make_clip(kind + "_air", frames, air(kind, frames, turns), False)
-        make_clip(kind + "_land", 12, land(kind), False)
+        make_clip(kind + "_land", land_n, land(kind, land_n), False)
+    make_clip("snow_idle", 64, snow_idle, True)
+    make_clip("waddle", WADDLE_N, waddle, True)
+    make_clip("waddle_run", WADDLE_RUN_N, waddle_run, True)
+    make_clip("hop_takeoff", 6, hop_takeoff, False)
+    make_clip("hop_air", 8, hop_air, True)
+    make_clip("hop_land", 8, hop_land, False)
     make_clip("spin_in", 12, spin_in, False)
     make_clip("spin", 8, spin_loop, True)
     make_clip("spin_out", 12, spin_out, False)
@@ -675,58 +770,92 @@ def dominant(ob):
     return out
 
 
+def odd_hits(tree, start, d=Vector((0.0123, 0.0071, 1.0)).normalized()):
+    """Whether a point is inside a closed surface: a ray from it crosses an odd number of times."""
+    hits = 0
+    while hits < 20:
+        h = tree.ray_cast(start, d, 3.0)
+        if h[0] is None:
+            break
+        hits += 1
+        start = h[0] + d * 1e-5
+    return hits % 2 == 1
+
+
+def evaluated_points(ob, dg):
+    ev = ob.evaluated_get(dg)
+    em = ev.to_mesh()
+    pts = [v.co.copy() for v in em.vertices]
+    ev.to_mesh_clear()
+    return pts
+
+
 def check_clips():
+    """Per clip, the worst frame of: flipper points inside the torso, how far the feet go below
+    the ice (mm; feet = the body's points owned by the foot bones), and hat/earmuff points inside
+    the body plus their smallest gap to it (mm; the beanie's cuff sits snug on the head at rest)."""
     owner = dominant(body_ob)
     torso_bones = {"body", "neck", "head", "nape", "tail", "root"}
     me = body_ob.data
-    torso_faces = [p for p in me.polygons if all(owner[i] in torso_bones for i in p.vertices)]
+    torso_faces = [list(p.vertices) for p in me.polygons if all(owner[i] in torso_bones for i in p.vertices)]
+    all_faces = [list(p.vertices) for p in me.polygons]
     flip_verts = [i for i, o in enumerate(owner) if o.startswith("flipper")]
-    worst = []
-    base = None
+    foot_verts = [i for i, o in enumerate(owner) if o.startswith("foot")]
+    flip_faces = [list(p.vertices) for p in me.polygons if all(owner[i].startswith("flipper") for i in p.vertices)]
     for name, last, loop in [("REST", 0, False)] + CLIPS:
         rig.animation_data.action = bpy.data.actions.get(name)
         if name == "REST":
             for pb in rig.pose.bones:
                 pb.matrix_basis = Matrix.Identity(4)
-        deep, low = 0, 0.0
+        deep, low, worn_in, gap, worn_flip = 0, 1.0, 0, 1.0, 0
         for f in range(0, last + 1):
             bpy.context.scene.frame_set(f)
             dg = bpy.context.evaluated_depsgraph_get()
-            ev = body_ob.evaluated_get(dg)
-            em = ev.to_mesh()
-            pts = [v.co.copy() for v in em.vertices]
-            ev.to_mesh_clear()
-            tree = BVHTree.FromPolygons(pts, [list(p.vertices) for p in torso_faces])
-            inside = 0
-            for i in flip_verts:
-                c, hits, start = pts[i], 0, pts[i]
-                d = Vector((0.0123, 0.0071, 1.0)).normalized()
-                while hits < 20:
-                    h = tree.ray_cast(start, d, 3.0)
-                    if h[0] is None:
-                        break
-                    hits += 1
-                    start = h[0] + d * 1e-5
-                if hits % 2 == 1:
-                    inside += 1
-            deep = max(deep, inside)
-            if name in ("idle", "glide", "stride", "carve_l", "carve_r", "back_glide", "back_stride", "stop"):
-                for sk in SKATES:
-                    es = sk.evaluated_get(dg)
-                    sm_ = es.to_mesh()
-                    low = min(low, min(v.co.z for v in sm_.vertices) - BLADE_BOTTOM)
-                    es.to_mesh_clear()
-        print(f"CLIP {name}: flipper points inside the torso, worst frame {deep}; blade below the ice {low * 1000:.1f} mm")
-        worst.append(deep)
+            pts = evaluated_points(body_ob, dg)
+            torso = BVHTree.FromPolygons(pts, torso_faces)
+            deep = max(deep, sum(1 for i in flip_verts if odd_hits(torso, pts[i])))
+            low = min(low, min(pts[i].z for i in foot_verts) - GROUND)
+            whole = BVHTree.FromPolygons(pts, all_faces)
+            flips = BVHTree.FromPolygons(pts, flip_faces)
+            n_in = 0
+            n_flip = 0
+            for ob in HEAD_WEAR:
+                for c in evaluated_points(ob, dg):
+                    near_f = flips.find_nearest(c)
+                    if near_f[0] is not None and near_f[3] < 0.012:
+                        n_flip += 1
+                    if odd_hits(whole, c):
+                        n_in += 1
+                    else:
+                        near = whole.find_nearest(c)
+                        if near[0] is not None:
+                            gap = min(gap, near[3])
+            worn_in = max(worn_in, n_in)
+            worn_flip = max(worn_flip, n_flip)
+        print(f"CLIP {name}: flipper points in torso {deep}; feet lowest {low * 1000:+.1f} mm from the ice; "
+              f"hat/earmuff points in body {worn_in}, within 12 mm of a flipper {worn_flip}, smallest gap {gap * 1000:.1f} mm")
     rig.animation_data.action = None
-    for sk in SKATES:
-        print(f"SKATE {sk.name}: inside-out faces {inside_out(sk)}")
+    for ob in CLOTHES:
+        print(f"CLOTHES {ob.name}: inside-out faces {inside_out(ob)}")
+
+
+def rest_lift():
+    """How far the feet's lowest point is below the model's origin at rest: the game lifts the
+    model by this much so the soles sit on the ice."""
+    rig.animation_data.action = None
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+    owner = dominant(body_ob)
+    pts = evaluated_points(body_ob, bpy.context.evaluated_depsgraph_get())
+    return -min(pts[i].z for i, o in enumerate(owner) if o.startswith("foot"))
 
 
 def main():
     build_clips()
     if CHECK:
         check_clips()
+    lift = rest_lift()
     rig.animation_data.action = bpy.data.actions["idle"]
     bpy.context.scene.frame_set(0)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, "blend", "penguin_skater.blend"), check_existing=False)
@@ -737,7 +866,21 @@ def main():
                               export_animations=True, export_animation_mode="ACTIONS",
                               export_force_sampling=True, export_optimize_animation_size=False,
                               export_def_bones=False, export_yup=True, export_image_format="AUTO")
-    print("CLIPS", len(CLIPS), "BLADE_BOTTOM", BLADE_BOTTOM)
+    for name, last, loop in CLIPS:
+        # the root's total turn, unwrapped frame by frame (a jump turns more than half a circle)
+        rig.animation_data.action = bpy.data.actions[name]
+        yaw, prev = 0.0, None
+        for f in range(0, last + 1):
+            bpy.context.scene.frame_set(f)
+            fwd = rig.pose.bones["root"].matrix.to_3x3() @ REST["root"].to_3x3().inverted() @ Vector((0, 1, 0))
+            a = math.atan2(-fwd.x, fwd.y)
+            if prev is not None:
+                yaw += (a - prev + math.pi) % (2 * math.pi) - math.pi
+            prev = a
+        print(f"CLIPINFO {name} frames {last} length {last / FPS:.3f} s loop {loop} root yaw {math.degrees(yaw):.1f}")
+    rig.animation_data.action = None
+    print("CLIPS", len(CLIPS))
+    print(f"MODEL_LIFT {lift:.3f}")
     print("BUILT", out)
 
 
