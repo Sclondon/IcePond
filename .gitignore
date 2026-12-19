@@ -1,0 +1,6 @@
+.godot/
+/android/
+*.blend1
+__pycache__/
+/build/
+shots*/
