@@ -3,8 +3,9 @@
 A penguin ice skating on a frozen pond on a little snowy planet in space, after the feel of Mario Galaxy 2's
 skating (gliding momentum, wide carves, gentle push strides, spins and jumps; our own game, art and sound).
 Sister project of Fish & Slips (`../new-game-project`): the penguin, its rig, its cel shader and its textures are
-copied from there. Godot 4.7+ (runs on 4.8), GL Compatibility, Jolt, phone first (portrait), local repo only, not on
-the arcade.
+copied from there. Godot 4.7+ (runs on 4.8), GL Compatibility, Jolt, phone first (portrait). On the arcade as
+"Waddle Waltz" (open, featured, no scores): github.com/Sclondon/IcePond, served at sclondon.github.io/IcePond/build/.
+Web build: `"$G" --headless --path . --export-release "Web" build/index.html`, commit `build/`, push, bump the cart's `?v=`.
 
 ## Play
 
