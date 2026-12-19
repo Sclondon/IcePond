@@ -1,6 +1,7 @@
 extends SceneTree
 ## Looks pond.glb over: checks every mesh for inside-out faces (winding against its normals), that
-## the open sheets face up, that the ice's UVs map x -22..22, z -17..17, and that the painted
+## the open sheets face away from the planet.s centre, that the ice.s UVs are
+## 0.5 + 0.5 * theta * (cos phi, sin phi), and that the painted
 ## parts carry vertex colours; then renders four views into one picture (ice hidden):
 ##
 ##     godot --path . --audio-driver Dummy --position 400,1500 --resolution 1600x900 -s res://tools/pond_look.gd -- --out=<png>
@@ -9,10 +10,10 @@ extends SceneTree
 
 const VIEWS := [
 	# camera position, look-at point
-	[Vector3(0, 55, 38), Vector3(0, 0, 2)],                  # from above
-	[Vector3(-19.5, 1.2, 3.0), Vector3(6, -0.5, 1)],         # skater's eye at the west rim
-	[Vector3(-2.6, 0.9, -4.9), Vector3(-3.0, -0.42, -6.0)],  # close over the trout
-	[Vector3(5.9, 0.55, 3.6), Vector3(5.5, -0.15, 3.0)],     # close over the mitten
+	[Vector3(0, 46, 9), Vector3(0, 22, 0)],                  # above the pond
+	[Vector3(0, 12, 72), Vector3(0, 0, 0)],                  # the whole planet from the side
+	[Vector3(22, -62, 18), Vector3(0, 0, 0)],                # the far side
+	[Vector3(5.9, 21.75, 3.5), Vector3(5.39, 20.97, 2.94)], # close over the mitten
 ]
 
 var bad := 0
@@ -94,21 +95,23 @@ func _check(mi: MeshInstance3D) -> void:
 			var n := nrm[idx[t * 3]] + nrm[idx[t * 3 + 1]] + nrm[idx[t * 3 + 2]]
 			if face.dot(n) < 0.0:
 				wrong += 1
-			if face.y < 0.0:
+			if face.dot(a + b + c) < 0.0:
 				down += 1
 		var line := "%-16s tris %5d  inside-out %d" % [mi.name, count, wrong]
 		if wrong > count / 50:
 			bad += 1
 			line += "  BAD"
 		if mi.name in ["ice_surface", "pond_bed", "ground", "snowbanks"]:
-			line += "  facing down %d" % down
+			line += "  facing in %d" % down
 			if down > 0:
 				bad += 1
 		if mi.name == "ice_surface":
 			var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 			var worst := 0.0
 			for i in pts.size():
-				var want := Vector2((pts[i].x + 22.0) / 44.0, (pts[i].z + 17.0) / 34.0)
+				var th := acos(clampf(pts[i].y / pts[i].length(), -1.0, 1.0))
+				var ph := atan2(pts[i].z, pts[i].x)
+				var want := Vector2(0.5 + 0.5 * th * cos(ph), 0.5 + 0.5 * th * sin(ph))
 				worst = maxf(worst, want.distance_to(uv[i]))
 			line += "  uv error %.4f" % worst
 			if worst > 0.001:

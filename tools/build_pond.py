@@ -1,20 +1,26 @@
-"""Builds the snowy clearing, the pond's basin and the things frozen under the ice.
+"""Builds the little snowy planet: its frozen pond, the pond's basin and the things frozen
+under the ice (the user, 2026-12-19: "It should be on a planetoid like Mario galaxy").
 
     blender -b --factory-startup --python tools/build_pond.py
 
 Saves blend/pond.blend (editable) and exports models/pond/pond.glb. Prints triangle counts,
-the inside-out check of every closed part (CLOSED BAD lines; ALL PARTS OK at the end) and
-TREE lines: level spots for trees, in Godot coordinates.
+the inside-out check of every closed part (CLOSED BAD lines; ALL PARTS OK at the end), how
+many faces of the open sheets face inward (FACES IN) and TREE lines: spots for trees as
+(position, normal) in Godot coordinates.
 
-Layout (shared with the game's code, keep it exact): metres, Godot Y up; the pond is centred
-at the origin and the ice's top is at y = 0. Its outline, polar about the origin with
-theta = atan2(z, x) in Godot axes, is pond_r(theta) below. Godot (x, y, z) is Blender
-(x, -z, y), which is what the glTF exporter undoes.
+Layout (shared with the game's code, keep it exact): metres, Godot Y up. The planet's centre
+is the origin and the pond sits on the +Y pole. For a point p, theta = acos(p.y / |p|) (from
++Y) and phi = atan2(p.z, p.x). The ice is the cap of the sphere of radius R_ICE = 22 with
+theta < pond_a(phi). Godot (x, y, z) is Blender (x, -z, y), which the glTF exporter undoes.
 
-Objects: ice_surface (flat, UV over x -22..22, z -17..17), pond_bed, ground, snowbanks,
-rim_rocks, and frozen_* (fish, minnows, weed clumps, stones, a branch with leaves, a
-mitten). Colours are vertex colours (linear in the file); ground and snowbanks are drawn by
-the game's snow shader, which ignores their material.
+Things near the pond are laid out on a "flat map" first, (x, h, z): x and z are metres of
+arc from the pole (theta = |(x, z)| / R_ICE, phi = atan2(z, x)) and h is metres above the
+ice's sphere; place() wraps them onto the planet along its normals.
+
+Objects: ice_surface (the cap, UV = 0.5 + 0.5 * theta * (cos phi, sin phi)), pond_bed,
+ground (the whole rest of the sphere), snowbanks, rim_rocks, and frozen_* (fish, minnows,
+weed clumps, stones, a branch with leaves, a mitten). Colours are vertex colours; ground and
+snowbanks are drawn by the game's snow shader, which ignores their material.
 """
 import bpy, bmesh, math, os, random
 from mathutils import Vector, Matrix, noise
@@ -30,15 +36,38 @@ random.seed(7)
 
 # ------------------------------------------------------------------ layout
 
-def pond_r(theta):
-    """The ice's outline (Godot theta = atan2(z, x))."""
-    e = 1.0 / math.sqrt((math.cos(theta) / 20.0) ** 2 + (math.sin(theta) / 15.0) ** 2)
-    return e * (1 + 0.06 * math.sin(3 * theta + 0.7) + 0.04 * math.sin(5 * theta + 2.1))
+R_ICE = 22.0
+
+
+def pond_a(phi):
+    """The ice's outline: its angle from the +Y pole (radians) at phi = atan2(z, x)."""
+    e = 1.0 / math.sqrt((math.cos(phi) / 0.85) ** 2 + (math.sin(phi) / 0.65) ** 2)
+    return e * (1 + 0.06 * math.sin(3 * phi + 0.7) + 0.04 * math.sin(5 * phi + 2.1))
+
+
+def pond_r(phi):
+    """The outline on the flat map: metres of arc from the pole."""
+    return R_ICE * pond_a(phi)
 
 
 def B(x, y, z):
     """Godot coordinates to Blender's."""
     return Vector((x, -z, y))
+
+
+def G2B(v):
+    return Vector((v.x, -v.z, v.y))
+
+
+def dir_g(theta, phi):
+    """The unit direction from the planet's centre (Godot axes)."""
+    s = math.sin(theta)
+    return Vector((s * math.cos(phi), math.cos(theta), s * math.sin(phi)))
+
+
+def flat_to_g(x, h, z):
+    """A flat-map point (metres of arc from the pole, height above the ice's sphere) on the planet."""
+    return (R_ICE + h) * dir_g(math.hypot(x, z) / R_ICE, math.atan2(z, x))
 
 
 def smooth(a, b, v):
@@ -50,37 +79,42 @@ def n2(x, z, s=1.0, seed=0.0):
     return noise.noise(Vector((x * s + seed, z * s - seed * 0.7, seed * 0.31)))
 
 
-# A few soft drifts out on the snow, all well inside the tree ring (centre x, z, height, radius)
-DRIFTS = [(-10.0, -19.0, 0.7, 4.0), (16.0, -15.0, 0.55, 3.5), (21.0, 9.0, 0.8, 4.5), (-22.0, 6.0, 0.6, 4.0),
-          (2.0, 19.5, 0.65, 3.5), (-17.0, 14.0, 0.5, 3.0)]
+def n3(d, s, seed):
+    """Seamless noise over the sphere: read at the direction itself."""
+    return noise.noise(d * s + Vector((seed, -seed * 0.7, seed * 0.31)))
 
 
-def ground_y(theta, d):
-    """Snow height d metres out from the outline at theta (Godot y)."""
-    r = pond_r(theta)
-    x, z = (r + d) * math.cos(theta), (r + d) * math.sin(theta)
-    rabs = r + d
-    h = -0.05 + 0.35 * smooth(0.0, 0.45, d)
-    # gentle rolls: a little near the pond, very little in the tree ring, more beyond
-    amp = 0.22 * smooth(2.0, 6.0, d) * (1 - smooth(20.0, 24.0, rabs)) + 0.06 * smooth(20.0, 24.0, rabs)
-    amp += 0.5 * smooth(41.0, 48.0, rabs)
-    h += amp * (n2(x, z, 0.07, 3.1) * 0.6 + n2(x, z, 0.19, 8.4) * 0.4)
-    for cx, cz, ch, cr in DRIFTS:
-        k = math.hypot(x - cx, z - cz) / cr
+# Low rounded hummocks on the far half: (theta, phi, height, radius in metres)
+HUMMOCKS = [(2.15, 0.5, 0.6, 3.5), (2.6, 2.4, 0.8, 4.0), (1.95, 3.9, 0.45, 3.0), (2.45, 5.2, 0.7, 3.5),
+            (2.95, 1.4, 0.5, 3.0), (1.75, 1.6, 0.4, 2.5)]
+
+
+def ground_h(theta, phi):
+    """Snow height above the ice's sphere anywhere outside the pond (metres)."""
+    d = max(0.0, (theta - pond_a(phi)) * R_ICE)
+    h = 0.30 * smooth(0.0, 0.5, d)
+    v = dir_g(theta, phi)
+    # gentle rolls: very gentle by the pond (the trees' ring), a little more beyond
+    amp = 0.08 * smooth(1.0, 4.0, d) + 0.14 * smooth(8.0, 16.0, d)
+    h += amp * (n3(v, 2.6, 3.1) * 0.6 + n3(v, 6.5, 8.4) * 0.4)
+    for th, ph, hh, rr in HUMMOCKS:
+        k = R_ICE * v.angle(dir_g(th, ph)) / rr
         if k < 1.0:
-            h += ch * (1 - k * k) ** 2 * smooth(1.0, 4.0, d)
-    # low hills close the view
-    hill = 5.5 + 3.5 * noise.noise(Vector((math.cos(theta) * 1.7, math.sin(theta) * 1.7, 2.3)))
-    h += hill * smooth(44.0, 72.0, rabs)
+            h += hh * (1 - k * k) ** 2
     return h
 
 
-BED_PROFILE = [(1.0, -0.05), (0.975, -0.32), (0.93, -0.66), (0.85, -1.0), (0.72, -1.28), (0.55, -1.46),
-               (0.38, -1.58), (0.2, -1.68), (0.0, -1.74)]
+def ground_flat(phi, d):
+    """Snow height d metres (of arc) out from the outline at phi."""
+    return ground_h(pond_a(phi) + d / R_ICE, phi)
+
+
+BED_PROFILE = [(1.0, 0.0), (0.975, -0.30), (0.93, -0.62), (0.85, -0.95), (0.72, -1.20), (0.55, -1.38),
+               (0.38, -1.50), (0.2, -1.58), (0.0, -1.62)]
 
 
 def bed_y(theta, s):
-    """Basin height at s (0 middle .. 1 outline) along theta."""
+    """Basin height (below the ice's sphere) at s (0 middle .. 1 outline) along phi = theta."""
     for (s0, y0), (s1, y1) in zip(BED_PROFILE, BED_PROFILE[1:]):
         if s1 <= s <= s0:
             t = (s0 - s) / (s0 - s1)
@@ -136,11 +170,11 @@ def make_object(name, verts, faces, colours=None, uvs=None, mat=None, smooth_sha
 
 def face_up(verts, f):
     a, b, c = verts[f[0]], verts[f[1]], verts[f[2]]
-    return (b - a).cross(c - a).z
+    return (b - a).cross(c - a).dot(a + b + c)
 
 
 def upward(verts, faces):
-    """Open sheets seen from above: wind every face to face up (+Z in Blender)."""
+    """Open sheets seen from outside the planet: wind every face to face away from its centre."""
     out = []
     for f in faces:
         out.append(f if face_up(verts, f) >= 0 else list(reversed(f)))
@@ -240,10 +274,18 @@ def deform(bm, fn):
     return bm
 
 
-def place(at_godot, yaw=0.0, pitch=0.0, roll=0.0, scale=1.0):
-    """A matrix putting a part (built in Blender axes, length along +X) at a Godot point."""
-    return (Matrix.Translation(B(*at_godot)) @ Matrix.Rotation(yaw, 4, "Z") @ Matrix.Rotation(pitch, 4, "Y")
-            @ Matrix.Rotation(roll, 4, "X") @ Matrix.Scale(scale, 4))
+def place(at_flat, yaw=0.0, pitch=0.0, roll=0.0, scale=1.0):
+    """A matrix putting a part (built in Blender axes, length along +X, its up +Z) at a flat-map
+    point, wrapped onto the planet: its up turned to the planet's normal there."""
+    x, h, z = at_flat
+    theta = math.hypot(x, z) / R_ICE
+    tilt = Matrix.Identity(4)
+    if theta > 1e-6:
+        n = dir_g(theta, math.atan2(z, x))
+        axis = Vector((n.z, 0.0, -n.x)).normalized()       # +Y x n: turns +Y onto n
+        tilt = Matrix.Rotation(theta, 4, G2B(axis))
+    return (Matrix.Translation(G2B(flat_to_g(x, h, z))) @ tilt @ Matrix.Rotation(yaw, 4, "Z")
+            @ Matrix.Rotation(pitch, 4, "Y") @ Matrix.Rotation(roll, 4, "X") @ Matrix.Scale(scale, 4))
 
 
 # ------------------------------------------------------------------ fish
@@ -434,32 +476,32 @@ def clear():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def build_ice():
-    rings, around = 5, 64
-    verts, uvs, faces = [B(0, 0, 0)], [None], []
+AROUND = 96          # the ice, the bed and the ground share their edge ring point for point
 
-    def uv_of(x, z):
-        return ((x + 22.0) / 44.0, 1.0 - (z + 17.0) / 34.0)   # the exporter writes V as 1 - v
-    uvs[0] = uv_of(0, 0)
+
+def build_ice():
+    rings = 16
+    verts, uvs, faces = [B(0, R_ICE, 0)], [None], []
+
+    def uv_of(theta, phi):
+        u, v = 0.5 + 0.5 * theta * math.cos(phi), 0.5 + 0.5 * theta * math.sin(phi)
+        return (u, 1.0 - v)                       # the exporter writes V as 1 - v
+    uvs[0] = uv_of(0.0, 0.0)
     for k in range(1, rings + 1):
         s = k / rings
-        for i in range(around):
-            th = TAU * i / around
-            r = pond_r(th) * s
-            x, z = r * math.cos(th), r * math.sin(th)
-            verts.append(B(x, 0, z))
-            uvs.append(uv_of(x, z))
-    for i in range(around):
-        faces.append([0, 1 + i, 1 + (i + 1) % around])
+        for i in range(AROUND):
+            phi = TAU * i / AROUND
+            theta = pond_a(phi) * s
+            verts.append(G2B(R_ICE * dir_g(theta, phi)))
+            uvs.append(uv_of(theta, phi))
+    for i in range(AROUND):
+        faces.append([0, 1 + i, 1 + (i + 1) % AROUND])
     for k in range(1, rings):
-        a0, b0 = 1 + (k - 1) * around, 1 + k * around
-        for i in range(around):
-            j = (i + 1) % around
+        a0, b0 = 1 + (k - 1) * AROUND, 1 + k * AROUND
+        for i in range(AROUND):
+            j = (i + 1) % AROUND
             faces.append([a0 + i, a0 + j, b0 + j, b0 + i])
-    return make_object("ice_surface", verts, upward(verts, faces), uvs=uvs, smooth_shade=False)
-
-
-AROUND = 96
+    return make_object("ice_surface", verts, upward(verts, faces), uvs=uvs, smooth_shade=True)
 
 
 def build_bed(mat):
@@ -470,8 +512,8 @@ def build_bed(mat):
             th = TAU * i / AROUND
             r = pond_r(th) * s
             x, z = r * math.cos(th), r * math.sin(th)
-            y = -0.05 if s == 1.0 else bed_y(th, s)
-            verts.append(B(x, y, z))
+            y = 0.0 if s == 1.0 else bed_y(th, s)
+            verts.append(G2B(flat_to_g(x, y, z)))
             silt = 0.5 + 0.5 * n2(x, z, 0.35, 1.7)
             dark = smooth(0.15, 0.55, n2(x, z, 0.12, 9.2))
             c = mix((0.36, 0.33, 0.24), (0.30, 0.34, 0.27), silt)
@@ -479,7 +521,7 @@ def build_bed(mat):
             c = mix(c, (0.46, 0.42, 0.33), smooth(0.9, 1.0, s) * 0.6)   # paler sand round the edge
             cols.append(c)
     centre = len(verts)
-    verts.append(B(0, bed_y(0, 0), 0))
+    verts.append(G2B(flat_to_g(0, bed_y(0, 0), 0)))
     cols.append((0.20, 0.20, 0.15))
     for k in range(len(ss) - 1):
         a0, b0 = k * AROUND, (k + 1) * AROUND
@@ -492,53 +534,73 @@ def build_bed(mat):
     return make_object("pond_bed", verts, upward(verts, faces), cols, mat=mat)
 
 
-GROUND_D = [0.0, 0.12, 0.25, 0.4, 0.6, 0.9, 1.3, 1.8, 2.5, 3.3, 4.3, 5.5, 7.0, 9.0, 11.5, 14.5, 18.0, 22.0,
-            26.5, 31.5, 37.0, 43.0, 50.0, 58.0]
+# Rings near the pond by metres of arc out from the outline; then even steps to the far pole
+GROUND_D = [0.0, 0.12, 0.25, 0.4, 0.6, 0.85, 1.15, 1.5, 1.9, 2.4, 3.0, 3.7, 4.5, 5.4, 6.4, 7.5, 8.8, 10.2]
+GROUND_FAR = 30
+
+
+def ground_point(theta, phi):
+    return G2B((R_ICE + ground_h(theta, phi)) * dir_g(theta, phi))
 
 
 def build_ground(mat):
     verts, faces = [], []
-    for d in GROUND_D:
+    rings = len(GROUND_D) + GROUND_FAR
+    for k in range(rings):
         for i in range(AROUND):
-            th = TAU * i / AROUND
-            r = pond_r(th) + d
-            verts.append(B(r * math.cos(th), ground_y(th, d), r * math.sin(th)))
-    for k in range(len(GROUND_D) - 1):
+            phi = TAU * i / AROUND
+            a = pond_a(phi)
+            if k < len(GROUND_D):
+                theta = a + GROUND_D[k] / R_ICE
+            else:
+                u0 = a + GROUND_D[-1] / R_ICE
+                theta = u0 + (math.pi - u0) * (k - len(GROUND_D) + 1) / (GROUND_FAR + 1)
+            verts.append(ground_point(theta, phi))
+    pole = len(verts)
+    verts.append(ground_point(math.pi, 0.0))
+    for k in range(rings - 1):
         a0, b0 = k * AROUND, (k + 1) * AROUND
         for i in range(AROUND):
             j = (i + 1) % AROUND
             faces.append([a0 + i, a0 + j, b0 + j, b0 + i])
+    last = (rings - 1) * AROUND
+    for i in range(AROUND):
+        faces.append([last + i, last + (i + 1) % AROUND, pole])
     return make_object("ground", verts, upward(verts, faces), mat=mat)
 
 
-# where the banks are (Godot theta, radians) and how tall at their tallest
-BANKS = [(0.25, 2.0, 0.85), (2.45, 4.1, 1.0), (4.6, 5.95, 0.65)]
+# where the banks are (phi, radians) and how tall at their tallest: low, to ride over
+BANKS = [(0.25, 2.0, 0.42), (2.45, 4.1, 0.5), (4.6, 5.95, 0.35)]
 
 
 def bank_height(th):
     for a, b, top in BANKS:
         if a <= th <= b:
             ends = smooth(a, a + 0.3, th) * smooth(b, b - 0.3, th)
-            return top * ends * (0.7 + 0.3 * (0.5 + 0.5 * noise.noise(Vector((math.cos(th) * 3, math.sin(th) * 3, 1.3)))))
+            return top * ends * (0.75 + 0.25 * (0.5 + 0.5 * noise.noise(Vector((math.cos(th) * 3, math.sin(th) * 3, 1.3)))))
     return 0.0
+
+
+BANK_IN, BANK_OUT = 0.4, 3.6          # metres of arc out from the outline
 
 
 def build_banks(mat):
     verts, faces = [], []
-    cross = [0.35, 0.6, 0.9, 1.25, 1.6, 1.95, 2.3, 2.65, 2.95, 3.3]
+    cross = [0.4, 0.75, 1.1, 1.45, 1.8, 2.15, 2.5, 2.85, 3.2, 3.6]
+    mid, half = (BANK_IN + BANK_OUT) / 2, (BANK_OUT - BANK_IN) / 2
     for a, b, _top in BANKS:
-        n = max(8, int((b - a) * 20.0 / 0.55))
+        n = max(8, int((b - a) * 17.0 / 0.5))
         base = len(verts)
         for i in range(n + 1):
             th = a + (b - a) * i / n
             hb = bank_height(th)
             r0 = pond_r(th)
             for d in cross:
-                t = (d - 1.8) / 1.5
+                t = (d - mid) / half
                 bump = (1 - t * t) ** 2 if abs(t) < 1 else 0.0
-                lump = 1 + 0.18 * noise.noise(Vector((r0 * math.cos(th) * 0.9, r0 * math.sin(th) * 0.9, d)))
-                y = ground_y(th, d) + hb * bump * lump - 0.04 * (1 - bump)
-                verts.append(B((r0 + d) * math.cos(th), y, (r0 + d) * math.sin(th)))
+                lump = 1 + 0.12 * noise.noise(Vector((r0 * math.cos(th) * 0.9, r0 * math.sin(th) * 0.9, d)))
+                y = ground_flat(th, d) + hb * bump * lump - 0.04 * (1 - bump)
+                verts.append(G2B(flat_to_g((r0 + d) * math.cos(th), y, (r0 + d) * math.sin(th))))
         m = len(cross)
         for i in range(n):
             for k in range(m - 1):
@@ -549,10 +611,11 @@ def build_banks(mat):
 
 def build_rocks(mat):
     acc = Accum("rim_rocks")
-    spots = [(2.2, 0.7, 0.55), (4.35, 0.9, 0.75), (6.1, 0.6, 0.5), (1.1, 2.3, 0.7), (3.3, 2.2, 0.6)]
+    # all in the banks' gaps, so the banks stay smooth to ride over
+    spots = [(2.2, 0.7, 0.5), (4.35, 0.9, 0.65), (6.1, 0.6, 0.45), (2.3, 1.7, 0.4), (0.1, 1.2, 0.45)]
     for k, (th, d, size) in enumerate(spots):
         r = pond_r(th) + d
-        y = ground_y(th, d) - size * 0.2
+        y = ground_flat(th, d) - size * 0.2
         stone(acc, (r * math.cos(th), y, r * math.sin(th)), size, 100 + k, sub=3, flat=0.75,
               palette=[(0.20, 0.20, 0.22), (0.26, 0.25, 0.24)], snow=True)
     return acc.make(mat)
@@ -601,15 +664,32 @@ def tris(ob):
     return sum(len(p.vertices) - 2 for p in ob.data.polygons)
 
 
+def surface(theta, phi):
+    """The snow's point and outward normal (Godot axes)."""
+    p = lambda t, f: (R_ICE + ground_h(t, f)) * dir_g(t, f)
+    e = 1e-3
+    a, b = p(theta + e, phi) - p(theta - e, phi), p(theta, phi + e) - p(theta, phi - e)
+    n = a.cross(b).normalized()
+    at = p(theta, phi)
+    return at, (n if n.dot(at) > 0 else -n)
+
+
 def tree_spots():
-    """Level spots in the ring 24-40 m out, away from banks and drifts."""
+    """A ring 4.6-5.8 m outside the outline (past the banks), and a few on the far side, all on
+    smooth snow away from the banks, rocks and hummocks."""
     out = []
     rnd = random.Random(5)
-    for k in range(14):
-        th = TAU * (k + rnd.uniform(-0.25, 0.25)) / 14
-        rabs = rnd.uniform(25.0, 38.0)
-        d = rabs - pond_r(th)
-        out.append((rabs * math.cos(th), ground_y(th, d), rabs * math.sin(th)))
+    for k in range(11):
+        phi = TAU * (k + rnd.uniform(-0.2, 0.2)) / 11
+        out.append(surface(pond_a(phi) + rnd.uniform(4.6, 5.8) / R_ICE, phi))
+    far = 0
+    while far < 5:
+        theta, phi = rnd.uniform(1.7, 2.9), rnd.uniform(0, TAU)
+        v = dir_g(theta, phi)
+        if all(R_ICE * v.angle(dir_g(t, f)) > r + 2.0 for t, f, _h, r in HUMMOCKS) and \
+                all(R_ICE * v.angle(o[0].normalized()) > 6.0 for o in out):
+            out.append(surface(theta, phi))
+            far += 1
     return out
 
 
@@ -629,14 +709,14 @@ def main():
             total_frozen += t
         print("TRIS %-18s %6d" % (ob.name, t))
     print("TRIS frozen total", total_frozen)
-    # open sheets: every face up
+    # open sheets: every face away from the planet's centre
     for ob in objs[:4]:
-        down = sum(1 for p in ob.data.polygons if p.normal.z < 0)
-        print("FACES DOWN", ob.name, down)
+        down = sum(1 for p in ob.data.polygons if p.normal.dot(p.center) < 0)
+        print("FACES IN", ob.name, down)
         if down:
-            BAD.append((ob.name, "faces down", down))
-    for x, y, z in tree_spots():
-        print("TREE (%.1f, %.2f, %.1f)" % (x, y, z))
+            BAD.append((ob.name, "faces in", down))
+    for at, n in tree_spots():
+        print("TREE (%.2f, %.2f, %.2f) normal (%.3f, %.3f, %.3f)" % (at.x, at.y, at.z, n.x, n.y, n.z))
     print("ALL PARTS OK" if not BAD else "PARTS BAD %s" % BAD)
     os.makedirs(os.path.dirname(GLB), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=BLEND)
