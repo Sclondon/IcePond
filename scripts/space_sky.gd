@@ -1,7 +1,7 @@
 class_name SpaceSky
 extends Node
 ## The sky round the planet: builds the Sky (one shader, shaders/space_sky.gdshader) and keeps it
-## moving: the moons drift and turn, two great comets hang fixed. The constellations' stars and
+## moving: the moons drift and turn, now and then a comet crosses. The constellations' stars and
 ## lines are sent to the shader once. CLAUDE.md, "Decision: the sky".
 ##
 ## main.gd: `var space := SpaceSky.new(); add_child(space); env.sky = space.sky`
@@ -95,21 +95,16 @@ const MOON_ORBITS := [
 	[0.030, 35.0, 280.0, 420.0, 90.0],
 ]
 
-## The two great comets, fixed in the sky on opposite sides (so one is up from anywhere on the
-## planetoids): azimuth round the sky's +Y and elevation of the head (degrees), and how far and which
-## way the dust tail bends. Heads sit about 90 degrees from the sun (clear of its glare), between the
-## equator's constellations and below the aurora's band; tails point away from the sun (in the shader).
-const COMETS := [
-	[118.0, 10.0, 1.0],
-	[298.0, 4.0, -1.0],
-]
-## How fast they drift: a degree every few minutes, too slow to see.
-const COMET_DRIFT := 0.004
-
 var sky: Sky
 var material: ShaderMaterial
 
 var _t := 0.0
+var _comet_wait := 0.0
+var _comet_age := -1.0
+var _comet_life := 50.0
+var _comet_start := Vector3.UP
+var _comet_axis := Vector3.RIGHT
+var _comet_rate := 0.01
 var _rng := RandomNumberGenerator.new()
 
 
@@ -125,14 +120,21 @@ func _init() -> void:
 	sky.sky_material = material
 	# Nothing lights from the sky (ambient is a colour, reflections off): its light map stays tiny.
 	sky.radiance_size = Sky.RADIANCE_SIZE_32
+	_comet_wait = _rng.randf_range(8.0, 16.0)
 	_place_moons()
-	_place_comets()
 
 
 func _process(delta: float) -> void:
 	_t += delta
 	_place_moons()
-	_place_comets()
+	_comet_step(delta)
+
+
+## Shows a comet now, in view (pictures and tests).
+func comet_now(age := 18.0) -> void:
+	_start_comet()
+	_comet_age = age
+	_comet_step(0.0)
 
 
 func _place_moons() -> void:
@@ -156,13 +158,47 @@ func _place_moons() -> void:
 	material.set_shader_parameter(&"moon_bz", bz)
 
 
-func _place_comets() -> void:
-	var list := []
-	for c in COMETS:
-		var az := deg_to_rad(c[0]) + _t * deg_to_rad(COMET_DRIFT)
-		var el := deg_to_rad(c[1])
-		list.append(Vector4(cos(el) * cos(az), sin(el), cos(el) * sin(az), c[2]))
-	material.set_shader_parameter(&"comet", list)
+func _comet_step(delta: float) -> void:
+	if _comet_age < 0.0:
+		_comet_wait -= delta
+		if _comet_wait <= 0.0:
+			_start_comet()
+		else:
+			material.set_shader_parameter(&"comet_fade", 0.0)
+			return
+	_comet_age += delta
+	if _comet_age > _comet_life:
+		_comet_age = -1.0
+		_comet_wait = _rng.randf_range(25.0, 60.0)
+		material.set_shader_parameter(&"comet_fade", 0.0)
+		return
+	var head := _comet_start.rotated(_comet_axis, _comet_age * _comet_rate)
+	var vel := _comet_axis.cross(head).normalized()
+	var fade := smoothstep(0.0, 7.0, _comet_age) * (1.0 - smoothstep(_comet_life - 9.0, _comet_life, _comet_age))
+	material.set_shader_parameter(&"comet_head", head)
+	material.set_shader_parameter(&"comet_vel", vel)
+	material.set_shader_parameter(&"comet_fade", fade)
+
+
+## A comet starts somewhere the camera looks (a little above its middle) and crosses slowly
+## sideways along a great circle, about 0.6 degrees a second.
+func _start_comet() -> void:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var fwd := Vector3(0, 0.3, -1).normalized()
+	var up := Vector3.UP
+	if cam:
+		fwd = -cam.global_transform.basis.z
+		up = cam.global_transform.basis.y
+	var right := fwd.cross(up).normalized()
+	var side := 1.0 if _rng.randf() < 0.5 else -1.0
+	var start := fwd.rotated(right, deg_to_rad(_rng.randf_range(14.0, 24.0)))
+	start = start.rotated(up, deg_to_rad(side * _rng.randf_range(12.0, 22.0))).normalized()
+	var drift := (-right * side).rotated(fwd, deg_to_rad(_rng.randf_range(-25.0, 25.0)))
+	_comet_axis = start.cross(drift).normalized()
+	_comet_start = start
+	_comet_rate = deg_to_rad(_rng.randf_range(0.45, 0.75))
+	_comet_life = _rng.randf_range(45.0, 60.0)
+	_comet_age = 0.0
 
 
 func _send_constellations() -> void:

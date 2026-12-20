@@ -579,7 +579,14 @@ christmasy stuff".
   reads the texture in the moon's own turning frame. `SpaceSky.MOON_ORBITS`: sizes 0.085/0.048/0.030 rad, orbits
   of 15/10/7 minutes on tilted axes, each turning on itself. Atlas's real LROC moon photo was looked at for reuse;
   painted ones keep the three matching and the file small (GameCommon weather's moon is a flat disc).
-- Great comets (the user, 2026-12-20, after the first version: "Theres no comet in the sky?", then "I said a comet
+- 2026-12-20: the great comets below are taken out again; the sky is back to the timed comets of build 3387cda.
+  The user, after the live game was killed on their iPhone (Chrome, in Wayside Station): "it was clearly the
+  sky changes right because it was working before that". Not settled by measurement: memory was the same
+  before and after the comet push, so the likeliest cause is the sky shader itself on iOS (its per-pixel cost
+  over the whole screen, or its compile). Next (approved by the coordinator for the user): paint the still sky
+  (stars, nebula, constellations, the comets) once into a texture; the shader keeps only the aurora, twinkle
+  and moons.
+- Great comets (retired 2026-12-20, see above; the user, after the first version: "Theres no comet in the sky?", then "I said a comet
   not a shooting star"): two permanent great comets, like Hale-Bopp or McNaught in photos, fixed in the sky on
   opposite sides (`SpaceSky.COMETS`: azimuth 118 / 298, elevation 10 / 4 degrees) so one is up from anywhere on
   the planetoids, drifting a degree every few minutes. Heads about 90 degrees from the sun (clear of its glare),
