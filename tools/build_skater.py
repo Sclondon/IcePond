@@ -627,7 +627,7 @@ AXELS = {"axel": 0.0, "axel2": 0.5, "axel3": 1.0}     # how big: the double and 
 
 
 def landing_pose(arm_up, big=0.0):
-    """Landing backward on the right foot, the left leg stretched out behind, flippers wide.
+    """Landing on the right foot, the left leg stretched out behind, flippers wide.
     big (0..1): the triple's landing, deeper knees, flippers further out."""
     fl = flip_spec(70 + 20 * big, 4) if not arm_up else flip_spec(110, 10)
     return P(lean=14 + 5 * big, drop=0.07 + 0.05 * big, neck=-8, head=-6, head_yaw=10, fr=flip_spec(70 + 20 * big, 4),
@@ -636,9 +636,10 @@ def landing_pose(arm_up, big=0.0):
 
 
 def ready_pose():
-    """Where every axel landing ends: gliding backward, knees bent and weight back, ready to go
-    straight into the next takeoff (the game chains jumps off a landing)."""
-    p = back_glide(0)
+    """Where every axel landing ends: gliding forward (whole turns: it faces the way it took off),
+    knees bent and weight back, ready to go straight into the next takeoff (the game chains jumps
+    off a landing)."""
+    p = glide(0)
     p.update(drop=0.10, lean=12, fr=flip_spec(46, -10), fl=flip_spec(46, -10))
     return p
 
@@ -1009,9 +1010,11 @@ def build_clips():
     make_clip("turn_bf", TURN_FRAMES, turn(back_glide, glide), False)
     make_clip("stop", 16, stop(1), False)
     make_clip("stop_back", 16, stop(-1), False)
+    # the axels are whole turns, 1, 2 and 3, so a jump lands facing the way it took off (the user,
+    # 2026-12-20: "The jump reverses your skate direction when you land"; they were 1.5, 2.5, 3.5).
     # toe loop and salchow are kept but no longer used by the game (retired: one axel button,
     # timed again off the landing for the double and the triple)
-    for kind, frames, turns, land_n in (("axel", 18, 1.5, 12), ("axel2", 22, 2.5, 12), ("axel3", 26, 3.5, 14),
+    for kind, frames, turns, land_n in (("axel", 18, 1.0, 12), ("axel2", 22, 2.0, 12), ("axel3", 26, 3.0, 14),
                                         ("toe_loop", 14, 1.0, 12), ("salchow", 14, 1.0, 12)):
         make_clip(kind + "_takeoff", 8, takeoff(kind), False)
         make_clip(kind + "_air", frames, air(kind, frames, turns), False)

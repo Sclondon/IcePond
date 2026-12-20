@@ -128,7 +128,7 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   turn_fb/bf, stop, stop_back (hockey stops), takeoff/air/land for axel, toe loop and salchow, spin_in/spin/
   spin_out, fall, get_up. Played by an AnimationTree: a Transition node (0.12 s cross-fades) over two blend trees
   (forward: idle / lean BlendSpace1D / stride with time scale; backward the same) and the one-shot clips.
-- Whole-body turns (turn-arounds 180, stops 90, axel 540, toe loop and salchow 360, spins) are on the root bone and
+- Whole-body turns (turn-arounds 180, stops 90, axels 360/720/1080, toe loop and salchow 360, spins) are on the root bone and
   read as ROOT MOTION (`root_motion_track`), so the facing after any move is exactly what the clip did. Turning clips
   hold still over their first and last frames so a cross-fade never eats part of a turn. Checked with
   `tests/root_motion_probe.gd`: 180.1, 89.5, 539.6, 359.4 degrees.
@@ -324,8 +324,18 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   let one cluster's back faces show through its front).
 - Jumps start from where the penguin faces: a jump from backward skating used to swing round to forward during
   the takeoff (`_pivot`), so every jump turned to face the way it was going (away from the camera) first. Now
-  it takes off just as it faces, forward or backward, and lands the other way round (an axel is 1.5, 2.5 or
-  3.5 turns). `tests/jump_yaw.gd` logs the facing the frames either side of takeoff at four headings both ways.
+  it takes off just as it faces, forward or backward, and lands facing the same way: whole turns, 1, 2 and 3
+  (the user, 2026-12-20: "The jump reverses your skate direction when you land"; they were 1.5, 2.5 and 3.5,
+  landing backward from forward). The landing clips end gliding forward (`ready_pose`). `tests/jump_yaw.gd` logs
+  the facing either side of takeoff; `tests/jump_land.gd` checks backward-or-not and facing against travel
+  before and after single, double and triple, forward and backward (all match; the body turns at most 4
+  degrees a frame from the landing into skating).
+- Jump sparkles (the user, 2026-12-20: "The sparkles when you jump glitch out"): the top-of-the-jump glint and
+  the landing burst shared one emitter whose sparkle count was changed for each, and changing a
+  CPUParticles3D's amount wipes every live sparkle, so the glint vanished as it landed. Now the glint has its
+  own emitter and ground bursts take turns between two, none changing their amount; the air spiral stands up
+  the planet's way and falls toward its centre (it used the world's down). `tests/jump_fx_look.gd`: stills
+  through a chained triple.
 - The arc: gravity x `rise_grav` 1.0 going up, x `hang_grav` 0.5 while the rise speed is within `hang_speed`
   2 m/s of zero (a slight hang at the top), x `fall_grav` 1.45 coming down: a snappy rise, a hang, a quicker
   fall (Mario-style; the usual platformer arc). The takeoff speed is solved so the time in the air is the air
@@ -379,7 +389,8 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 
 ### Decision: belly slide (the coordinator's batch 4 brief; Claude's how)
 - Belly button (a down arrow on screen, C / Ctrl, pad right shoulder): from skating or waddling it dives
-  (Blender clip `belly_dive`, +2.2 m/s), then slides on its belly (`belly`, leaning `belly_l` / `belly_r` by a
+  (Blender clip `belly_dive`; no speed added: the user, 2026-12-20, "Belly sliding should not propel you",
+  so it carries only the speed it had and from a standstill is a flop), then slides on its belly (`belly`, leaning `belly_l` / `belly_r` by a
   blend space as it turns), friction 0.22 m/s^2 on ice, 0.8 on snow (tobogganing), steered slowly. Press it again
   or jump to pop up (`belly_up`); it gets up by itself under 0.35 m/s. Pressed in the air, it lands straight into a
   slide. It counts as a trick and keeps the combo; the scarf's cloth still runs.

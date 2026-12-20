@@ -36,7 +36,9 @@ var _ring_up := Vector3.UP
 var _glow: MeshInstance3D
 var _glow_t := 1.0
 var _glow_size := 1.0
-var _stars: CPUParticles3D
+var _apex: CPUParticles3D           # the glint at the top of a jump
+var _bursts: Array[CPUParticles3D] = []   # ground bursts (landings, the attack), used in turn
+var _burst_i := 0
 var _spiral: CPUParticles3D
 var _spray: CPUParticles3D
 
@@ -66,8 +68,15 @@ func _ready() -> void:
 	_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_glow.visible = false
 	add_child(_glow)
-	_stars = _make_stars(34)
-	add_child(_stars)
+	# Each emitter keeps its amount for good: changing a CPUParticles3D's amount clears every sparkle
+	# still alive, and one emitter for the glint and the landing cut the glint off as it landed (the
+	# user: "The sparkles when you jump glitch out"). So the glint has its own, and bursts take turns.
+	_apex = _make_stars(22)
+	add_child(_apex)
+	for i in 2:
+		var b := _make_stars(34)
+		add_child(b)
+		_bursts.append(b)
 	# the spiral of sparkles a jump leaves through the air: a few at a time, hanging where they were
 	_spiral = _make_stars(40)
 	_spiral.one_shot = false
@@ -121,7 +130,7 @@ func jump(moment: String, size := 1.0) -> void:
 		return
 	match moment:
 		"apex":
-			_glint(skater.global_position + skater.up * 0.6, skater.up, 0.5 + 0.25 * size, 10 + int(6 * size))
+			_glint(_apex, skater.global_position + skater.up * 0.6, skater.up, 0.5 + 0.25 * size)
 		"air":
 			_spiral.emitting = true
 		"air_off":
@@ -138,7 +147,9 @@ func _physics_process(delta: float) -> void:     # in step with the skater's own
 	if _spiral.emitting:
 		# the sparkles come off the flippers as it turns, so they wind round in a spiral
 		var tips: Array = skater.flipper_tips()
-		_spiral.global_position = tips[int(Time.get_ticks_msec() / 40) % 2]
+		# stood up the planet's way (not the world's +Y), falling gently toward its centre
+		_spiral.global_transform = Transform3D(_frame(skater.up), tips[int(Time.get_ticks_msec() / 40) % 2])
+		_spiral.gravity = -skater.up * 1.5
 	if _t >= 0.0:
 		var before := _t
 		_t += delta
@@ -179,20 +190,20 @@ func _ground_burst(at: Vector3, up: Vector3, ring_size: float, stars: int) -> vo
 	_ring_at = at
 	_ring_up = up
 	_ring_size = ring_size
-	_glint(at + up * 0.5, up, 1.0, stars)
+	_burst_i = (_burst_i + 1) % _bursts.size()
+	_glint(_bursts[_burst_i], at + up * 0.5, up, 0.6 + 0.4 * clampf(stars / 34.0, 0.0, 1.0))
 	var basis := _frame(up)
 	_spray.global_transform = Transform3D(basis, at)
 	_spray.gravity = -up * 9.0
 	_spray.restart()
 
 
-func _glint(at: Vector3, up: Vector3, spread: float, count: int) -> void:
-	_stars.global_transform = Transform3D(_frame(up), at)
-	_stars.gravity = -up * 2.5
-	_stars.amount = maxi(count, 4)
-	_stars.radial_accel_min = 14.0 * spread
-	_stars.radial_accel_max = 26.0 * spread
-	_stars.restart()
+func _glint(p: CPUParticles3D, at: Vector3, up: Vector3, spread: float) -> void:
+	p.global_transform = Transform3D(_frame(up), at)
+	p.gravity = -up * 2.5
+	p.radial_accel_min = 14.0 * spread
+	p.radial_accel_max = 26.0 * spread
+	p.restart()
 
 
 func _glow_at(size: float) -> void:

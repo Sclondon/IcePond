@@ -116,7 +116,6 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var spin_brake := 7.0
 ## The belly slide (dive with the belly button; press it again or jump to pop up): a burst on the
 ## dive, then very little friction on ice, a little more on snow (tobogganing), steered slowly.
-@export var belly_burst := 2.2
 @export var belly_drag_ice := 0.22
 @export var belly_drag_snow := 0.8
 @export var belly_turn := 1.3
@@ -583,8 +582,9 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 			elif _mode_time >= _mode_len:
 				chain = 0
 				if axel and not walking:    # (landed on snow: it walks on facing its way)
-					# a half turn more than whole ones: it lands the other way round from its takeoff
-					backward = not _jump_back
+					# whole turns: it lands facing the way it took off (the user: "The jump reverses your
+					# skate direction when you land")
+					backward = _jump_back
 					if spd > 0.5:
 						fwd = -vel.normalized() if backward else vel.normalized()
 				_skate()
@@ -709,12 +709,12 @@ func _spin_attack() -> void:
 	fx.play()
 
 
-## Dives onto its belly (from skating or waddling): a burst forward, facing the way it goes.
+## Dives onto its belly (from skating or waddling), facing the way it goes. No burst: it only carries
+## the speed it had (the user: "Belly sliding should not propel you"); from a standstill it is a flop.
 func _dive() -> void:
 	backward = false
 	if vel.length() > 0.3:
 		fwd = vel.normalized()
-	vel += fwd * belly_burst
 	_enter(Mode.BELLY_DIVE, "belly_dive")
 	trick.emit("belly", true)
 
