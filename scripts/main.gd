@@ -56,6 +56,7 @@ func _ready() -> void:
 	_world()
 	_planet()
 	_trees()
+	PondFish.populate(self)
 	skater = Skater.new()
 	skater.name = "Skater"
 	add_child(skater)

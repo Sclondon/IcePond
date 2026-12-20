@@ -16,7 +16,8 @@ var faults := 0
 
 ## [frames, stick x, stick y, button or ""]. "chain": jump, then jump again on each landing.
 const SCRIPT := [
-	[60, 0.0, 0.0, ""], [150, 0.0, -1.0, ""], [200, 0.0, -0.4, "chain"], [60, 0.0, -1.0, ""], [180, 0.0, -1.0, ""], [120, -1.0, -0.6, ""], [120, 1.0, -0.6, ""], [90, 0.0, 1.0, ""],
+	[60, 0.0, 0.0, ""], [140, 0.0, -1.0, ""], [70, -1.0, -0.5, ""], [20, 0.0, -1.0, "turn"], [100, 0.0, -1.0, ""],
+	[20, 0.0, -1.0, "turn"], [40, 0.0, -1.0, ""], [200, 0.0, -0.4, "chain"], [60, 0.0, -1.0, ""], [180, 0.0, -1.0, ""], [120, -1.0, -0.6, ""], [120, 1.0, -0.6, ""], [90, 0.0, 1.0, ""],
 	[20, 0.0, -1.0, "turn"], [120, 0.0, -1.0, ""], [90, 0.6, -0.8, ""], [20, 0.0, 0.0, "jump"], [100, 0.0, 0.0, ""],
 	[20, 0.0, -1.0, "turn"], [150, 0.0, -1.0, ""], [20, 0.0, -1.0, "jump"], [120, 0.0, -1.0, ""],
 	[20, 0.0, 0.0, "stop"], [60, 0.0, 0.0, ""], [90, 0.0, 0.0, "spin"], [80, 0.0, 0.0, ""],
@@ -28,6 +29,10 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--every="):
 			every = int(a.trim_prefix("--every="))
+		elif a.begins_with("--shots="):
+			shots_dir = a.trim_prefix("--shots=")
+		elif a.begins_with("--until="):
+			shots_until = int(a.trim_prefix("--until="))
 	main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 
@@ -88,6 +93,8 @@ func _physics_process(_d: float) -> bool:
 			s.vel.dot(s.travel()) / maxf(s.speed(), 0.001), _cam_ang(s), "FAULT" if flag else ""])
 	if frame % 10 == 0 and OS.get_cmdline_user_args().has("--feet"):
 		print("FEET %d mode=%d walk=%s spd=%.1f lift=%.3f %.3f down=%s rest=%.3f clip=%s" % [frame, s.mode, s.walking, s.speed(), s._foot(0)[1], s._foot(1)[1], s._down, s._foot_rest, s._clip])
+	if shots_dir != "" and frame % 30 == 0 and frame <= shots_until:
+		_shot("%s/f%04d_m%d.png" % [shots_dir, frame, s.mode])
 	if frame % 300 == 0:
 		var line := "BOTS"
 		for b in main.bots:
@@ -106,6 +113,16 @@ func _cam_ang(s: Skater) -> String:
 	cf = (cf - s.up * cf.dot(s.up)).normalized()
 	var t := s.travel()
 	return "%.0f" % rad_to_deg(atan2(t.cross(cf).dot(s.up), t.dot(cf)))
+
+
+## In a window (--shots=<dir> [--until=<frame>]): a picture every 30 frames.
+var shots_dir := ""
+var shots_until := 900
+
+
+func _shot(path: String) -> void:
+	await RenderingServer.frame_post_draw
+	root.get_viewport().get_texture().get_image().save_png(path)
 
 
 func _v(v: Vector3) -> String:

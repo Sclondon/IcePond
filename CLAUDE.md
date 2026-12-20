@@ -174,7 +174,16 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   milky the ice is across the pond; clear patches are a deep see-through blue, cloudy ones milky and near solid.
   Same shader, one more texture read.
 
-### Decision: trees (Claude's pick, the trees fork)
+### Decision: trees on GameCommon's generator (the user's call, 2026-12-19: "we have a tree generator")
+- Needles from GameCommon's PineTree (installed as `scripts/pine_tree.gd`), 6-8 drooping tiers; thick rounded
+  snow caps and a mound modelled in Blender to fit each tree's own boughs (drawn with the ground's snow shader);
+  lights swagged across the bough tips, ornaments hanging under them, a star. ~12-20k triangles a tree, 5-9k for
+  the low twins. Not GameCommon's ChristmasTree (its fir has 16 thin rings, no tiers). Obstacle radii unchanged.
+  The old low-poly trees below are retired.
+- Fish: GameCommon's baked pond fish (perch, cutthroat trout, pike, walleye, carp, two koi), frozen still under
+  the ice, standard material with their painted textures (no swim shader); ~28k triangles for all 11.
+
+### Decision: trees (Claude's pick, the trees fork; retired 2026-12-19)
 - Blender-built stacked tiers of drooping scalloped bough skirts with separate closed snow caps, vertex colours,
   standard material, a low twin each. Decorations reuse GameCommon's ornaments and Christmas lights (installed into
   this project), low models, no bulb wire, no real lights. Not GameCommon's ChristmasTree (code-built PineTree

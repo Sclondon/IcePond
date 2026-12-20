@@ -14,32 +14,41 @@ Web build: `"$G" --headless --path . --export-release "Web" build/index.html`, c
 | On screen | Keys | Pad | What |
 | --- | --- | --- | --- |
 | stick (left half, wherever the thumb lands) | WASD / arrows | left stick | skate that way; holding it pushes strides, steering carves |
-| big button (a leap) | Space | A | jump: forward = axel (1.5 turns, lands backward); backward = toe loop, or salchow while carving |
+| big button (a leap) | Space | A | jump: an axel; press again right as it lands for a double, then a triple. On snow, a hop |
 | spiral | E | X | spin on the spot, as long as it's held (at least 1 s) |
 | two arrows | Q | Y | turn round between forward and backward skating |
 | blade with spray | Shift | B | hockey stop |
 
-Skating off the ice onto the snow works, but slowly (more drag). Hitting a tree fast knocks the penguin over.
+On the snow the penguin waddles (walks at the stick's pace); back on the ice it slides again. Hitting a tree fast
+knocks it over. Six CPU penguins skate the pond too (`--bots=N` to change).
 
 ## What's in it
 
 - `scenes/main.tscn` + `scripts/main.gd`: builds the scene in code: space sky, sun and fill light, the planet
-  (`models/pond/pond.glb`) with the snow and ice materials and trimesh collision, 16 decorated trees, the skater,
-  the camera, falling snow, the on-screen controls, and the live scratch texture.
-- `scripts/skater.gd` (`Skater`): the skating controller on the sphere. `scripts/skater_anim.gd` builds its
+  (`models/pond/pond.glb`) with the snow and ice materials and trimesh collision, 16 decorated trees, the fish
+  under the ice (`scripts/pond_fish.gd`), the player and CPU penguins, the camera, falling snow, the on-screen
+  controls, and the trails in the ice (`scripts/ice_trails.gd`).
+- `scripts/skater.gd` (`Skater`): the skating and waddling controller on the sphere, its clothes and its ice
+  shavings. `scripts/skater_bot.gd` (`SkaterBot`) drives a CPU penguin. `scripts/skater_anim.gd` builds the
   AnimationTree. `scripts/skate_cam.gd` the follow camera. `scripts/touch_controls.gd`, `scripts/controls.gd`
   the controls. `scripts/planet.gd` the planet's size, the pond's outline and the ice texture map.
 - `shaders/ice.gdshader` (the ice), `shaders/snow.gdshader` (snow, triplanar copy of Fish & Slips'),
   `shaders/space_sky.gdshader`, `shaders/penguin_cel.gdshader` (Fish & Slips', unchanged). With the trees'
   GameCommon ornaments and lights that is the whole shader list.
 - Models (all Blender, editable `.blend` in `blend/`):
-  - `tools/build_skater.py` -> `models/penguin/penguin_skater.glb`: the gentoo with skates and 27 clips.
+  - `tools/build_skater.py` -> `models/penguin/penguin_skater.glb`: the gentoo (bare feet), its clips (skating,
+    waddling, axels single to triple), and the scarf, beanies and earmuffs.
     `tools/look_skater.py` renders a sheet of key poses from four sides.
   - `tools/build_pond.py` -> `models/pond/pond.glb`: planet, pond basin, ice shell, banks, rocks, frozen things.
     `tools/pond_look.gd` checks and pictures it.
-  - `tools/build_trees.py` -> `models/trees/tree_[abc].glb` + `trees.json`; `scripts/decorated_tree.gd`
-    (`DecoratedTree`) hangs GameCommon ornaments and Christmas lights on them. `tests/tree_look.gd`.
-- `tools/make_ice_textures.gd` paints `textures/ice/ice_marks.png` (cracks, bubbles, frost, powder) and `noise.png`.
+  - Trees: `scripts/decorated_tree.gd` (`DecoratedTree`) grows needles with GameCommon's PineTree and adds
+    Blender snow caps and a mound (`tools/export_tree_fronds.gd` -> `pine_fronds.json` -> `tools/build_trees.py`
+    -> `models/trees/snow_[abc].glb`), GameCommon ornaments, lights and a star. `tests/tree_look.gd`.
+  - Fish: GameCommon's baked pond fish in `models/fish/` (`SOURCES.txt`).
+- `tools/make_ice_textures.gd` paints `textures/ice/ice_marks.png` (cracks, bubbles, frost, powder),
+  `ice_fog.png` (clear and cloudy patches) and `noise.png`.
+- `tests/drive_log.gd` drives the player with scripted input and logs every frame (NaNs, jumps, flips);
+  `tests/ice_look.gd` pictures the pond from above with its trails.
 
 ## Commands
 
