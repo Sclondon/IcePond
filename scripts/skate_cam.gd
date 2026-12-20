@@ -19,6 +19,7 @@ extends Camera3D
 var skater: Skater
 var _up := Vector3.UP
 var _behind := Vector3.BACK
+var _far := 1.0                    # pulled back while flying between planetoids
 
 
 func snap() -> void:
@@ -37,6 +38,9 @@ func _physics_process(delta: float) -> void:
 	var want := -heading
 	if skater.mode in [Skater.Mode.SPIN, Skater.Mode.SPIN_IN, Skater.Mode.SPIN_OUT, Skater.Mode.SPIN_ATTACK]:
 		want = _behind      # hold still while it spins
+	elif skater.mode == Skater.Mode.LAUNCH:
+		want = -skater.flight_dir()     # behind the whole flight, steady while it spins
+	_far = lerpf(_far, 1.7 if skater.mode == Skater.Mode.LAUNCH else 1.0, 1.0 - exp(-2.0 * delta))
 	want = (want - _up * want.dot(_up)).normalized()
 	var b := (_behind - _up * _behind.dot(_up))
 	if b.length() < 0.01:
@@ -47,9 +51,9 @@ func _physics_process(delta: float) -> void:
 
 func _place() -> void:
 	var portrait := get_viewport().get_visible_rect().size.aspect() < 1.0
-	var far := distance * (1.1 if portrait else 1.0)
+	var far := distance * (1.1 if portrait else 1.0) * _far
 	var target := skater.global_position + _up * aim_up - _behind * aim_ahead
-	global_position = skater.global_position + _behind * far + _up * lift
+	global_position = skater.global_position + _behind * far + _up * lift * _far
 	look_at(target, _up)
 	keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
 	fov = 68.0 if portrait else 55.0

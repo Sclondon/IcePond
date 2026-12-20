@@ -18,7 +18,7 @@ signal fell
 
 signal trick(name: String, clean: bool)
 
-enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL, SIT, GET_UP, SPIN_ATTACK, CARD }
+enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL, SIT, GET_UP, SPIN_ATTACK, CARD, LAUNCH }
 
 @export_group("Speed")
 ## Top speed forward and backward on ice (m/s).
@@ -164,12 +164,22 @@ var _air_rate := 1.0               # the air clip's speed, so its turns end as i
 var _puppet_rising := false
 var _pivot := 0.0                  # radians still to turn during a chained takeoff
 var _pond_depth := 1.0             # metres inside the pond's edge (negative outside)
+## Which planetoid it is on (Worlds.BODIES): down is toward that one's centre.
+var body := 0
+var _ground_r := 0.0              # the ground's distance from the centre last step
+var _ground_rate := 0.0           # how fast the ground under it has been rising (m/s): ramps
+## The launch star's flight: {from, to, c1, c2, body, time, pull_from, phase} (Launchers).
+var _flight := {}
+var _trail: CPUParticles3D
+var _spin_vis := 0.0               # the whole body turned round its up (spinning through space)
 var _attack_wait := 0.0           # seconds until another spin attack
 var _attack_back := false          # skating backward when the spin attack started (it comes out the other way)
 ## The effects of its spin attack and jumps (SpinFx, made once and reused).
 var fx: SpinFx
 var _body_mat: ShaderMaterial
 var _flash := 0.0
+## Whether skating onto a launch star flies it (CPU penguins only when they chose that star).
+var wants_launch := true
 var _tips_kind := ""
 var _tips_local := []
 var _hopped := false
@@ -202,6 +212,8 @@ func _ready() -> void:
 	fx = SpinFx.new()
 	fx.skater = self
 	add_child(fx)
+	_trail = _make_trail()
+	add_child(_trail)
 
 
 func kind() -> String:
@@ -419,8 +431,11 @@ func _make_spray() -> CPUParticles3D:
 
 
 ## Puts the skater on the planet at a point, facing a way (both made tangent).
-func place(point: Vector3, facing: Vector3) -> void:
-	up = point.normalized()
+func place(point: Vector3, facing: Vector3, on_body := -1) -> void:
+	body = on_body if on_body >= 0 else Worlds.nearest(point)
+	up = (point - Worlds.centre(body)).normalized()
+	_ground_r = 0.0
+	_ground_rate = 0.0
 	fwd = (facing - up * facing.dot(up)).normalized()
 	vel = Vector3.ZERO
 	height = 0.0
@@ -449,6 +464,9 @@ func grounded() -> bool:
 ## Called each physics step with the wanted direction on the ground (world, tangent, length 0..1)
 ## and which buttons were just pressed / are held.
 func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -> void:
+	if mode == Mode.LAUNCH:
+		_launch_step(delta)
+		return
 	_mode_time += delta * (turn_rate if mode == Mode.TURN else 1.0)
 	var spd := vel.length()
 	var mag := minf(want.length(), 1.0)
@@ -510,6 +528,7 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				else:
 					# as long in the air as the clip (on flat ice); then the clip is kept in step
 					rise = _rise_for(SkaterAnim.length(model, _jump + "_air"))
+					rise += maxf(_ground_rate, 0.0) * 0.8    # off a ramp: higher
 					fx.jump("air")
 				height = 0.01
 				_enter(Mode.AIR, _jump + "_air")
@@ -685,6 +704,16 @@ func face_toward(dir: Vector3, delta: float) -> void:
 	f = f.normalized()
 	var a := atan2(fwd.cross(f).dot(up), fwd.dot(f))
 	fwd = fwd.rotated(up, clampf(a, -3.0 * delta, 3.0 * delta)).normalized()
+
+## Off the lip of a ramp: up into the air as fast as the ground was rising (a hop's pose; jump on
+## the way up for an axel as usual).
+func _ramp_launch(rate: float) -> void:
+	_jump = "hop"
+	chain = 0
+	rise = rate * 0.9 + 0.8
+	height = 0.01
+	_ground_rate = 0.0
+	_enter(Mode.AIR, "hop_air")
 
 func _skate() -> void:
 	mode = Mode.SKATE
@@ -903,7 +932,7 @@ func _move(delta: float) -> void:
 					trick.emit(_jump, vel.length() > 1.5)    # clean: it lands still gliding
 	# along the ground, carried over the curve
 	var p := position + vel * delta
-	var new_up := p.normalized()
+	var new_up := (p - Worlds.centre(body)).normalized()
 	var carry := Quaternion(up, new_up) if up.dot(new_up) < 0.9999999 else Quaternion.IDENTITY
 	fwd = (carry * fwd)
 	vel = (carry * vel)
@@ -912,19 +941,27 @@ func _move(delta: float) -> void:
 	fwd = (fwd - up * fwd.dot(up)).normalized()
 	vel -= up * vel.dot(up)
 	position = p
-	_follow_ground()
+	_follow_ground(delta)
 
 
-func _follow_ground() -> void:
+func _follow_ground(delta := 0.0) -> void:
 	var space := get_world_3d().direct_space_state if is_inside_tree() else null
-	var r := Planet.R_ICE
+	var c := Worlds.centre(body)
+	var r := Worlds.radius(body)
 	if space:
-		var q := PhysicsRayQueryParameters3D.create(up * (Planet.R_ICE + 6.0), up * (Planet.R_ICE - 3.0))
+		var q := PhysicsRayQueryParameters3D.create(c + up * (r + 6.0), c + up * (r - 3.0))
 		q.collision_mask = 1
 		var hit := space.intersect_ray(q)
 		if not hit.is_empty():
-			r = (hit["position"] as Vector3).length()
-	_pond_depth = Planet.inside_pond(up * r)
+			r = ((hit["position"] as Vector3) - c).length()
+	_pond_depth = Worlds.edge(body, c + up * r)
+	# off the top of a ramp: the ground falls away faster than it can follow, so it flies
+	if delta > 0.0 and grounded() and mode == Mode.SKATE and _ground_r > 0.0:
+		var rate := (r - _ground_r) / delta
+		if _ground_rate > 1.2 and rate < _ground_rate - 1.5 and not walking:
+			_ramp_launch(_ground_rate)
+		_ground_rate = lerpf(_ground_rate, rate, 0.5)
+	_ground_r = r
 	on_ice = _pond_depth > 0.25
 	if grounded():
 		# a little overlap either side of the edge so it doesn't flicker between the two
@@ -936,7 +973,7 @@ func _follow_ground() -> void:
 			walking = true
 			if mode == Mode.SKATE:
 				backward = false
-	position = up * (r + height)
+	position = c + up * (r + height)
 
 
 func _bump_obstacles() -> void:
@@ -969,7 +1006,7 @@ func _bump_obstacles() -> void:
 func _apply_transform(_delta: float) -> void:
 	var r := fwd.cross(up).normalized()
 	global_transform = Transform3D(Basis(r, up, -fwd), position)
-	visual.transform = Transform3D(Basis(Vector3.BACK, _roll), Vector3.ZERO)
+	visual.transform = Transform3D(Basis(Vector3.UP, _spin_vis) * Basis(Vector3.BACK, _roll), Vector3.ZERO)
 
 
 ## Ice shavings: a burst of flakes from a point, thrown along dir (world) and fanned out.
@@ -1004,6 +1041,8 @@ func _foot(i: int) -> Array:
 ## Each step: feet that come down throw shavings (pushes, stops, landings) and every foot on the
 ## ice draws its line in the trails, spins and C-cuts included.
 func _feet_step(delta: float) -> void:
+	if mode == Mode.LAUNCH:
+		return
 	var spd := vel.length()
 	var on_ground := grounded()
 	_stop_spray -= delta
@@ -1029,10 +1068,13 @@ func _feet_step(delta: float) -> void:
 				_burst(at, out.normalized() * 0.8 - travel() * 0.5 + up * 0.5, 10 + int(stride * 10.0), 1.5 + spd * 0.25)
 		if down and (mode == Mode.STOP or mode == Mode.SPIN or mode == Mode.SPIN_IN) and spd > 0.6 and _stop_spray <= 0.0:
 			_burst(at, vel.normalized() + out.normalized() * 0.4 + up * 0.45, 14, 2.0 + spd * 0.35, 25.0)
-		if scratch.is_valid():
+		var mark_to := scratch
+		if body > 0 and body < Worlds.trails.size() and Worlds.trails[body] != null:
+			mark_to = (Worlds.trails[body] as IceTrails).mark
+		if mark_to.is_valid():
 			var marks := on_ice and not walking and down
 			var strength := 1.0 if mode == Mode.STOP else (0.8 if mode == Mode.SPIN or mode == Mode.LAND else 0.6)
-			scratch.call(scratch_id + i, at, strength if marks else 0.0)
+			mark_to.call(scratch_id + i, at, strength if marks else 0.0)
 	if _stop_spray <= 0.0:
 		_stop_spray = 0.07
 
@@ -1071,6 +1113,17 @@ func _rise_for(t: float) -> float:
 		else:
 			hi = mid
 	return (lo + hi) * 0.5
+
+
+## How high a jump that stays up t seconds gets (on level ice).
+func jump_apex(t: float) -> float:
+	var r := _rise_for(t)
+	var h := 0.0
+	var dt := 1.0 / 240.0
+	while r > 0.0:
+		h += r * dt
+		r -= _gravity(r) * dt
+	return h
 
 
 ## The air clip's speed now, so it finishes its turns just as it lands, however high the jump
@@ -1118,6 +1171,133 @@ static func _flakes() -> QuadMesh:
 	return _flake_mesh
 
 
+# --- launch stars (see CLAUDE.md, "Decision: the galaxy") ----------------------------------------
+
+const LAUNCH_PULL := 0.3           # seconds being drawn into the star's middle
+const LAUNCH_WIND := 0.45          # seconds winding up (spinning on the star)
+const LAUNCH_SPEED := 26.0         # metres a second along the flight, roughly
+
+
+## Into a launch star at `pad`: drawn in, a wind-up, then a flight along a smooth arc to `to` on
+## body `to_body`, where gravity switches over. The stick does nothing until it lands.
+func launch(pad: Vector3, to: Vector3, to_body: int) -> void:
+	var from_up := (pad - Worlds.centre(body)).normalized()
+	var to_up := (to - Worlds.centre(to_body)).normalized()
+	var h := pad.distance_to(to) * 0.42
+	_flight = {"pull_from": position, "pad": pad, "to": to, "body": to_body, "from_up": from_up,
+		"to_up": to_up, "c1": pad + from_up * h, "c2": to + to_up * h, "t": 0.0,
+		"fly": pad.distance_to(to) / LAUNCH_SPEED + 0.8}
+	height = 0.0
+	rise = 0.0
+	_enter(Mode.LAUNCH, "spin")
+
+
+## The way the flight goes overall (for the camera).
+func flight_dir() -> Vector3:
+	if _flight.is_empty():
+		return travel()
+	return ((_flight["to"] as Vector3) - (_flight["pad"] as Vector3)).normalized()
+
+
+func _bez(e: float) -> Vector3:
+	var a: Vector3 = _flight["pad"]
+	var b: Vector3 = _flight["c1"]
+	var c: Vector3 = _flight["c2"]
+	var d: Vector3 = _flight["to"]
+	var u := 1.0 - e
+	return a * u * u * u + b * 3.0 * u * u * e + c * 3.0 * u * e * e + d * e * e * e
+
+
+func _launch_step(delta: float) -> void:
+	var f := _flight
+	f["t"] = float(f["t"]) + delta
+	var t: float = f["t"]
+	var flying := t > LAUNCH_PULL + LAUNCH_WIND
+	if t <= LAUNCH_PULL:
+		position = (f["pull_from"] as Vector3).lerp(f["pad"], smoothstep(0.0, 1.0, t / LAUNCH_PULL))
+		vel = Vector3.ZERO
+		_spin_vis += delta * 6.0
+	elif not flying:
+		position = f["pad"]
+		_spin_vis += delta * lerpf(6.0, 16.0, (t - LAUNCH_PULL) / LAUNCH_WIND)
+	else:
+		var u := clampf((t - LAUNCH_PULL - LAUNCH_WIND) / float(f["fly"]), 0.0, 1.0)
+		var e := u * u * (3.0 - 2.0 * u) * 0.5 + u * 0.5      # a little slower off and onto the stars
+		var p := _bez(e)
+		vel = (p - position) / maxf(delta, 0.001)
+		position = p
+		up = (f["from_up"] as Vector3).slerp(f["to_up"], smoothstep(0.1, 0.9, u)).normalized()
+		_spin_vis += delta * 16.0
+		if u >= 1.0:
+			_land_flight()
+			return
+	var flat := vel - up * vel.dot(up)
+	if flat.length() > 0.5:
+		fwd = flat.normalized()
+	else:
+		fwd = (fwd - up * fwd.dot(up)).normalized()
+	_trail.emitting = flying
+	tree.advance(delta)
+	tree.get_root_motion_rotation()                  # (the spin is the whole body turning instead)
+	_apply_transform(delta)
+	_cloth_step()
+
+
+## Down on the new planetoid: gravity is its now; it drops the last bit and lands like a hop.
+func _land_flight() -> void:
+	var f := _flight
+	body = f["body"]
+	up = f["to_up"]
+	position = Worlds.centre(body) + up * (Worlds.radius(body) + 0.3)
+	var flat := vel - up * vel.dot(up)
+	fwd = flat.normalized() if flat.length() > 0.3 else fwd
+	vel = flat.limit_length(4.0)
+	_spin_vis = 0.0
+	_trail.emitting = false
+	_flight = {}
+	_ground_r = 0.0
+	_ground_rate = 0.0
+	backward = false
+	walking = false
+	_jump = "hop"
+	chain = 0
+	height = 0.3
+	rise = -1.0
+	_enter(Mode.AIR, "hop_air")
+	trick.emit("launch", true)
+	_follow_ground()
+	_apply_transform(0.0)
+
+
+## The sparkly trail behind a flight (world space).
+func _make_trail() -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = 70
+	p.lifetime = 0.9
+	p.local_coords = false
+	p.emitting = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.25
+	p.position = Vector3(0, 0.5, 0)
+	p.spread = 180.0
+	p.initial_velocity_min = 0.2
+	p.initial_velocity_max = 0.8
+	p.gravity = Vector3.ZERO
+	p.scale_amount_min = 0.8
+	p.scale_amount_max = 2.0
+	var fade := Curve.new()
+	fade.add_point(Vector2(0, 1))
+	fade.add_point(Vector2(1, 0))
+	p.scale_amount_curve = fade
+	p.color = Color(1.0, 0.92, 0.6)
+	var q := QuadMesh.new()
+	q.size = Vector2(0.22, 0.22)
+	q.material = SpinFx.mat("star")       # the shared star sparkle (drawn once at load)
+	p.mesh = q
+	return p
+
+
+
 # --- online (see CLAUDE.md, "Decision: the online arena") ---------------------------------------
 
 ## Bytes of one penguin's state in the arena's packets (the server checks the same number).
@@ -1137,11 +1317,11 @@ func net_state(id: int) -> PackedByteArray:
 	var b := PackedByteArray()
 	b.resize(NET_BYTES)
 	b[0] = id
-	b[1] = (1 if backward else 0) | (2 if walking else 0) | (4 if on_ice else 0)
+	b[1] = (1 if backward else 0) | (2 if walking else 0) | (4 if on_ice else 0) | (body << 3)
 	b[2] = mode
 	b[3] = maxi(NET_CLIPS.find(_clip), 0)
 	for i in 3:
-		b.encode_s16(4 + i * 2, clampi(roundi(position[i] * 1000.0), -32767, 32767))
+		b.encode_s16(4 + i * 2, clampi(roundi(position[i] * 100.0), -32767, 32767))
 		b.encode_s16(10 + i * 2, clampi(roundi(fwd[i] * 32000.0), -32767, 32767))
 		b.encode_s16(16 + i * 2, clampi(roundi(vel[i] * 100.0), -32767, 32767))
 	b.encode_s16(22, clampi(roundi(height * 1000.0), -32767, 32767))
@@ -1156,7 +1336,7 @@ func net_take(data: PackedByteArray, at: int, time: float) -> void:
 	var f := Vector3()
 	var v := Vector3()
 	for i in 3:
-		p[i] = data.decode_s16(at + 4 + i * 2) / 1000.0
+		p[i] = data.decode_s16(at + 4 + i * 2) / 100.0
 		f[i] = data.decode_s16(at + 10 + i * 2) / 32000.0
 		v[i] = data.decode_s16(at + 16 + i * 2) / 100.0
 	_snaps.append([time, p, f.normalized() if f.length() > 0.01 else fwd, v, data.decode_s16(at + 22) / 1000.0,
@@ -1188,7 +1368,6 @@ func puppet_step(delta: float, time: float) -> void:
 	if b != a:
 		k = clampf((t - a[0]) / maxf(b[0] - a[0], 0.001), 0.0, 1.0)
 	var p: Vector3 = (a[1] as Vector3).lerp(b[1], k)
-	var r := lerpf((a[1] as Vector3).length(), (b[1] as Vector3).length(), k)
 	var f: Vector3 = (a[2] as Vector3).slerp(b[2], k) if (a[2] as Vector3).dot(b[2]) > -0.99 else (b[2] if k > 0.5 else a[2])
 	vel = (a[3] as Vector3).lerp(b[3], k)
 	if b == a and t > a[0]:
@@ -1211,16 +1390,24 @@ func puppet_step(delta: float, time: float) -> void:
 	backward = flags & 1 != 0
 	walking = flags & 2 != 0
 	on_ice = flags & 4 != 0
+	body = clampi(flags >> 3, 0, Worlds.BODIES.size() - 1)
 	steer = lerpf(a[8], b[8], k)
 	stride = lerpf(a[9], b[9], k)
 	var clip: int = s[6]
 	if clip < NET_CLIPS.size():
 		_set_state(NET_CLIPS[clip])
-	up = p.normalized()
+	var centre := Worlds.centre(Worlds.nearest(p) if mode == Mode.LAUNCH else body)
+	up = (p - centre).normalized()
+	_spin_vis = _spin_vis + delta * 14.0 if mode == Mode.LAUNCH else 0.0
+	_trail.emitting = mode == Mode.LAUNCH
 	fwd = (f - up * f.dot(up)).normalized()
 	height = maxf(h, 0.0)
-	if r > 1.0:
-		position = up * r                        # (the height is in it already)
+	if mode == Mode.LAUNCH:
+		position = p
+	else:
+		var ra := ((a[1] as Vector3) - centre).length()
+		var rb := ((b[1] as Vector3) - centre).length()
+		position = centre + up * lerpf(ra, rb, k)  # (the height is in it already)
 	_animate(delta)
 	tree.advance(delta * (turn_rate if clip < NET_CLIPS.size() and NET_CLIPS[clip].begins_with("turn_") else 1.0))
 	tree.get_root_motion_rotation()              # (its turns come in with the states)

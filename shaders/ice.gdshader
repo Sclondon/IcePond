@@ -54,10 +54,13 @@ uniform float bubble_strength : hint_range(0.0, 1.0) = 0.6;
 // How strong the feet's trails are.
 uniform float scratch_strength : hint_range(0.0, 2.0) = 1.0;
 
+// The planetoid's centre (the home planet: the origin; the others pass theirs).
+uniform vec3 centre = vec3(0.0);
+
 varying vec3 wpos;
 
 void vertex() {
-	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - centre;
 }
 
 // Planet.ice_uv: the whole sphere folded into one square (octahedral map).
@@ -77,7 +80,7 @@ vec2 under(vec3 p, vec3 to_cam, vec3 n, float depth) {
 }
 
 void fragment() {
-	vec3 cam = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 cam = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz - centre;
 	vec3 to_cam = normalize(cam - wpos);
 	vec3 n = normalize(wpos);
 	float facing = clamp(dot(to_cam, n), 0.0, 1.0);

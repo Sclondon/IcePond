@@ -27,10 +27,14 @@ var _segments: Array = []          # [from, to, strength, width px]
 var _drew := false
 var _last := {}                    # foot id -> last point in the map, or absent
 var _fade_clock := 0.0
+## Which planetoid it maps (its centre and ice radius) and how many pixels across its map is.
+var centre := Vector3.ZERO
+var radius := Planet.R_ICE
+var size_px := SIZE
 
 
-func _init() -> void:
-	size = Vector2i(SIZE, SIZE)
+func _ready() -> void:
+	size = Vector2i(size_px, size_px)
 	transparent_bg = true
 	disable_3d = true
 	render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
@@ -42,7 +46,7 @@ func _init() -> void:
 	_pen.draw.connect(_draw_pen)
 	add_child(_pen)
 	_fade = ColorRect.new()
-	_fade.size = Vector2(SIZE, SIZE)
+	_fade.size = Vector2(size_px, size_px)
 	_fade.color = Color(0.0, 1.0 / 255.0, 0.0, 1.0)
 	var sub := CanvasItemMaterial.new()
 	sub.blend_mode = CanvasItemMaterial.BLEND_MODE_SUB
@@ -56,7 +60,7 @@ func mark(foot: int, at: Vector3, strength: float) -> void:
 	if strength <= 0.0:
 		_last.erase(foot)
 		return
-	var p := Planet.ice_uv(at) * SIZE
+	var p := Planet.ice_uv(at - centre) * size_px
 	var last = _last.get(foot)
 	if last == null:
 		_last[foot] = p
@@ -66,9 +70,9 @@ func mark(foot: int, at: Vector3, strength: float) -> void:
 	if d < 1.0:
 		return                       # wait till it has moved a pixel: fewer, longer pieces
 	_last[foot] = p
-	if d > 30.0:
+	if d > 30.0 * size_px / SIZE:
 		return                       # across a fold of the map, or a jump: start afresh
-	var w := maxf(MIN_PX, (WIDTH_M + WIDTH_DIG_M * strength) * Planet.px_per_m(at, SIZE))
+	var w := maxf(MIN_PX, (WIDTH_M + WIDTH_DIG_M * strength) * Planet.px_per_m(at - centre, size_px) * Planet.R_ICE / radius)
 	_segments.append([from, p, strength, w])
 
 

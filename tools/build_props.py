@@ -266,6 +266,146 @@ def export(objs, path):
     print("BUILT", path)
 
 
+# --- the course: launch stars, slalom gates, rings ------------------------------------------------
+
+GLB_COURSE = os.path.join(ROOT, "models", "props", "course.glb")
+GOLD = (1.0, 0.78, 0.22, 1.0)
+GOLD_PALE = (1.0, 0.95, 0.62, 1.0)
+
+
+def vcol_mesh(name, build):
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    col = bm.loops.layers.color.new("Col")
+    uv = bm.loops.layers.uv.new("UVMap")
+    build(bm, col, uv)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def star_pad():
+    """The launch star: a flat five-pointed star 1.6 m across, 0.14 m thick, bevelled up to a
+    raised middle, gold, paler toward the middle. Origin at its foot, +Z up."""
+    def build(bm, col, uv):
+        R, r_in, top, rim = 0.8, 0.36, 0.14, 0.06
+        outer = []
+        inner = []
+        for k in range(10):
+            a = math.pi / 2 + k * math.pi / 5
+            rad = R if k % 2 == 0 else r_in
+            outer.append(bm.verts.new((rad * math.cos(a), rad * math.sin(a), 0.0)))
+            inner.append(bm.verts.new((rad * 0.55 * math.cos(a), rad * 0.55 * math.sin(a), rim)))
+        mid = bm.verts.new((0, 0, top))
+        for k in range(10):
+            k2 = (k + 1) % 10
+            for f, c in (([outer[k], outer[k2], inner[k2], inner[k]], GOLD), ([inner[k], inner[k2], mid], GOLD_PALE)):
+                face = bm.faces.new(f)
+                for loop in face.loops:
+                    loop[col] = c if loop.vert is not mid else (1, 1, 0.9, 1)
+        bot = bm.faces.new(list(reversed(outer)))
+        for loop in bot.loops:
+            loop[col] = GOLD
+    ob = vcol_mesh("star_pad", build)
+    for p in ob.data.polygons:
+        p.use_smooth = False
+    return ob
+
+
+def gate_pole():
+    """A slalom pole: 1.4 m, thin, striped red and white, a ball on top. Origin at its foot."""
+    def build(bm, col, uv):
+        sides, rad, h = 8, 0.035, 1.4
+        rings = []
+        bands = 7
+        for i in range(bands + 1):
+            z = h * i / bands
+            rings.append([bm.verts.new((rad * math.cos(2 * math.pi * k / sides), rad * math.sin(2 * math.pi * k / sides), z)) for k in range(sides)])
+        for i in range(bands):
+            c = (0.86, 0.16, 0.18, 1) if i % 2 == 0 else (0.96, 0.96, 0.96, 1)
+            for k in range(sides):
+                k2 = (k + 1) % sides
+                f = bm.faces.new([rings[i][k], rings[i][k2], rings[i + 1][k2], rings[i + 1][k]])
+                for loop in f.loops:
+                    loop[col] = c
+        res = bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=0.07,
+                                        matrix=__import__("mathutils").Matrix.Translation((0, 0, h + 0.03)))
+        faces = {f for v in res["verts"] for f in v.link_faces}
+        for f in faces:
+            for loop in f.loops:
+                loop[col] = GOLD
+    return vcol_mesh("gate_pole", build)
+
+
+def gate_flag():
+    """The pennant on a pole: a little triangle 0.42 m long from the pole, 0.28 high, a strip of
+    quads so the game can ripple it (UV.x 0 at the pole .. 1 at the tip). Two-sided in the game.
+    Origin where it meets the pole (the game puts it near the pole's top)."""
+    def build(bm, col, uv):
+        n = 6
+        L, H = 0.42, 0.28
+        top = []
+        bot = []
+        for i in range(n + 1):
+            x = L * i / n
+            half = H * 0.5 * (1.0 - i / n)
+            top.append(bm.verts.new((x, 0, half)))
+            bot.append(bm.verts.new((x, 0, -half if i < n else -half + 0.0001)))
+        for i in range(n):
+            f = bm.faces.new([bot[i], bot[i + 1], top[i + 1], top[i]])
+            for loop in f.loops:
+                x = loop.vert.co.x / L
+                loop[uv].uv = (x, 0.5 + loop.vert.co.z / H)
+                loop[col] = (1, 1, 1, 1)
+    return vcol_mesh("gate_flag", build)
+
+
+def hoop():
+    """A floating ring to jump through: 0.85 m to the middle of its tube, the tube 0.07 thick,
+    gold with pale bands. Its hole faces along Y (Godot -Z), origin at its middle."""
+    def build(bm, col, uv):
+        R, r = 0.85, 0.07
+        seg, sides = 40, 8
+        rings = []
+        for i in range(seg):
+            a = 2 * math.pi * i / seg
+            c = Vector((math.cos(a), 0, math.sin(a)))
+            ring = []
+            for k in range(sides):
+                b = 2 * math.pi * k / sides
+                p = c * (R + r * math.cos(b)) + Vector((0, r * math.sin(b), 0))
+                ring.append(bm.verts.new(p))
+            rings.append(ring)
+        for i in range(seg):
+            i2 = (i + 1) % seg
+            c = GOLD if (i // 4) % 2 == 0 else GOLD_PALE
+            for k in range(sides):
+                k2 = (k + 1) % sides
+                f = bm.faces.new([rings[i][k], rings[i][k2], rings[i2][k2], rings[i2][k]])
+                for loop in f.loops:
+                    loop[col] = c
+    ob = vcol_mesh("hoop", build)
+    for p in ob.data.polygons:
+        p.use_smooth = True
+    return ob
+
+
+def course():
+    m = bpy.data.materials.new("course")
+    m.use_nodes = True
+    bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    vc = m.node_tree.nodes.new("ShaderNodeVertexColor")
+    vc.layer_name = "Col"
+    m.node_tree.links.new(vc.outputs["Color"], bsdf.inputs["Base Color"])
+    objs = [star_pad(), gate_pole(), gate_flag(), hoop()]
+    for o in objs:
+        o.data.materials.append(m)
+    return objs
+
+
 def main():
     clear()
     numbers_texture()
@@ -277,6 +417,10 @@ def main():
     export(crystals + shards, GLB_CRYSTALS)
     c = card()
     export([c], GLB_CARD)
+    parts = course()
+    export(parts, GLB_COURSE)
+    for i, o in enumerate(parts):
+        o.location.y = 2.0 + i * 1.8
     # side by side in the .blend (the game uses each by itself, at its own origin)
     for i, o in enumerate(crystals + shards):
         o.location.x = i * 1.6

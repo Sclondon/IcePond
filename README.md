@@ -23,6 +23,9 @@ The stick steers in every move (in the air, the spin attack, stops) except a hel
 On the snow the penguin waddles (walks at the stick's pace); back on the ice it slides again. Hitting a tree fast
 knocks it over.
 
+Three more planetoids hang round the home one: skate onto a gold star to be flung to another. Slalom gates light up
+as you pass between them; rings float at the heights a single, double or triple axel reaches.
+
 Online: opening the game drops you onto a shared pond with everyone else playing (free skating together), with
 CPU penguins filling the room. Offline, or if the server can't be reached, six CPU penguins skate with you
 (`--bots=N` to change). `--offline` / `?offline` skips the server; `--server=<url>` / `?server=` picks another.
@@ -38,8 +41,13 @@ Two copies on a local server: `sh tools/arena_net_test.sh <scareathon-v3>/server
   shavings. `scripts/skater_bot.gd` (`SkaterBot`) drives a CPU penguin. `scripts/skater_anim.gd` builds the
   AnimationTree. `scripts/skate_cam.gd` the follow camera. `scripts/touch_controls.gd`, `scripts/controls.gd`
   the controls. `scripts/planet.gd` the planet's size, its snow islands and the ice texture map (octahedral, whole sphere).
+- `scripts/worlds.gd` (`Worlds`): the bodies (home and three planetoids) and the ridges' ramps. `scripts/galaxy.gd`
+  (`Galaxy`): the planetoids (`tools/build_planetoids.py` -> `models/planets/planetoids.glb`) and the launch stars.
+  `scripts/course.gd` (`Course`): slalom gates and rings (`models/props/course.glb`, `shaders/flag.gdshader`).
+  `scripts/spin_fx.gd` (`SpinFx`): the spin attack's and jumps' effects. `scripts/judges.gd`, `scripts/ice_crystals.gd`.
 - `shaders/ice.gdshader` (the ice), `shaders/snow.gdshader` (snow, triplanar copy of Fish & Slips'),
-  `shaders/space_sky.gdshader`, `shaders/penguin_cel.gdshader` (Fish & Slips', unchanged). With the trees'
+  `shaders/space_sky.gdshader`, `shaders/penguin_cel.gdshader` (Fish & Slips', unchanged), `shaders/flag.gdshader`
+  (the slalom pennants). With the trees'
   GameCommon ornaments and lights that is the whole shader list.
 - Models (all Blender, editable `.blend` in `blend/`):
   - `tools/build_skater.py` -> `models/penguin/penguin_skater.glb`: the gentoo (bare feet), its clips (skating,

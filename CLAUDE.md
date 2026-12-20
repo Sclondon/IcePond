@@ -312,6 +312,32 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   it over what is left of the flight (`_air_clip_rate`), so the turns always finish as it lands, however high.
   The air clips already ease the turn in and out with the flippers pulled in tight in the middle.
 
+### Decision: the galaxy: planetoids, launch stars, slalom gates, rings (the coordinator's batch 3 brief, 2026-12-19; Claude's how)
+- What: three more planetoids round home (`Worlds.BODIES`: rink, r 8, small smooth ice for speed; ridges, r 13,
+  ice with kicker ramps (`Worlds.RAMPS`) and ridges; garden, r 12, six snow islands with crystals and two judge
+  panels), built in Blender (`tools/build_planetoids.py` -> `models/planets/planetoids.glb`, editable
+  `blend/planetoids.blend`), each with a low twin drawn past 40 m + its radius (`Galaxy`, `visibility_range`),
+  so the others hang in the sky from home. Each body has its own centre and gravity: `Skater.body`; up is away
+  from its body's centre. Ice: the home ice shader (one program) with a material per body (`centre` uniform)
+  and a smaller trails target each. Frost by the islands' edges is home's painted marks only.
+- Launch stars (`Galaxy`): 9 stars from `LINKS` (home to each; each back home and on to the next), on the side
+  of their planet facing where they go. Skate onto one: drawn into its middle (0.3 s), a wind-up spinning on
+  the spot (0.45 s), then a flight along a smooth arc (a Bezier out along the start's up and in along the
+  landing's up, ~26 m/s) with a sparkly trail and the camera following the flight, up turning over to the new
+  body's; it lands like a hop a few metres from that body's star back. The stick does nothing only during the
+  flight. CPU penguins sometimes head for a star (`SkaterBot._pick_target`), and for course spots.
+- Slalom gates and rings (`Course`; Blender poles, pennants and hoops in `models/props/course.glb`; pennants
+  ripple in `shaders/flag.gdshader`): lines of six gates (lit gold with a rising chime as passed, missed ones stay
+  unlit, all in order = sparkles, chimes and judges near by react; no timer); rings floating at the heights a
+  single, double or triple axel reaches (`Skater.jump_apex` from the jump's own arc), some after ramps and where
+  stars land; any penguin going through pops one (online too), the player's chime rising as it chains them;
+  back after 20 s. Everything stands along its own planetoid's surface normal and is placed the same in every
+  game (seeded).
+- Online: positions travel in centimetres (still 26 bytes; ±327 m covers the galaxy) and the body in the flags
+  (bits 3+), so puppets are drawn on the right planetoid and fly with their states.
+- Checked by `tests/galaxy_look.gd` (launch: drawn in, flight, landing on another body; gates: lit in order;
+  rings: popped by a timed jump; sky: a planetoid seen from home), `tools/arena_net_test.sh` (10 PASS).
+
 ### Decision: the ice (Claude's pick)
 - What: the ice is a thin transparent shell (`ice_surface` in pond.glb) over real models of the bed and the frozen
   things. One shader (`shaders/ice.gdshader`) draws the shell: tint, transparency that rises at glancing angles,

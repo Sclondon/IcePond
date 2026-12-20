@@ -45,6 +45,9 @@ var trails: IceTrails
 ## Everyone else on the pond: other players and CPU penguins (online or offline).
 var arena: Arena
 const BOT_COUNT := 6
+var snow_material: ShaderMaterial
+var galaxy: Galaxy
+var course: Course
 var crystals: IceCrystals
 var judges: Judges
 var _frame := 0
@@ -78,6 +81,14 @@ func _ready() -> void:
 	arena.offline_count = int(_args.get("bots", str(BOT_COUNT)))
 	add_child(arena)
 	arena.start(_server())
+	# the other planetoids and the launch stars between them (see CLAUDE.md, "Decision: the galaxy")
+	Worlds.trails = [trails]
+	galaxy = Galaxy.new()
+	galaxy.ice_material = ice_material
+	galaxy.snow_material = snow_material
+	galaxy.skaters = arena.skaters
+	galaxy.obstacles = skater_obstacles
+	add_child(galaxy)
 	# ice crystals to smash, and judges on the snow who score the player's tricks
 	crystals = IceCrystals.new()
 	crystals.obstacles = skater_obstacles
@@ -89,6 +100,15 @@ func _ready() -> void:
 	judges.obstacles = skater_obstacles
 	add_child(judges)
 	skater.trick.connect(judges.on_trick)
+	# slalom gates and rings
+	course = Course.new()
+	course.player = skater
+	course.skaters = arena.skaters
+	course.obstacles = skater_obstacles
+	add_child(course)
+	course.scored.connect(_on_course)
+	SkaterBot.galaxy = galaxy
+	SkaterBot.course = course
 	cam = SkateCam.new()
 	cam.skater = skater
 	cam.process_physics_priority = 10
@@ -100,6 +120,12 @@ func _ready() -> void:
 	var ui := CanvasLayer.new()
 	add_child(ui)
 	ui.add_child(TouchControls.new())
+
+
+## A clean slalom run: the judges near by score it.
+func _on_course(kind: String) -> void:
+	if kind == "slalom":
+		judges.on_trick("slalom", true)
 
 
 func _world() -> void:
@@ -142,6 +168,7 @@ func _planet() -> void:
 	snow.shader = SNOW
 	snow.set_shader_parameter(&"noise_tex", NOISE)
 	snow.set_shader_parameter(&"noise_scale", 0.09)
+	snow_material = snow
 	trails = IceTrails.new()
 	add_child(trails)
 	ice_material = ShaderMaterial.new()

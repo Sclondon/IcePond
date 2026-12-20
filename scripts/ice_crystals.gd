@@ -10,7 +10,8 @@ extends Node3D
 signal smashed(at: Vector3, by: Skater)
 
 const MODEL := preload("res://models/props/crystals.glb")
-const COUNT := 26
+## How many on each body: the home planet, and the snowy planetoid's gardens of them.
+const PER_BODY := {0: 26, 3: 14}
 const RADIUS := [0.45, 0.32, 0.5]       # crystal_a, b, c: how far round its foot it stands (m)
 const REACH := 0.95                     # a spinning penguin's middle this near a cluster's edge breaks it
 const REGROW := 25.0                    # seconds until it grows back
@@ -57,30 +58,40 @@ func _place() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
 	var start := Vector3(0.1, 1.0, 0.25).normalized()
-	var tries := 0
-	while _crystals.size() < COUNT and tries < 2000:
-		tries += 1
-		var d := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
-		if d.dot(start) > cos(4.0 / Planet.R_ICE):
-			continue
-		var clear := true
-		for o in obstacles:
-			if (o["at"] as Vector3).normalized().distance_to(d) * Planet.R_ICE < 2.6:
-				clear = false
-				break
-		for c in _crystals:
-			if (c["up"] as Vector3).distance_to(d) * Planet.R_ICE < 3.5:
-				clear = false
-				break
-		if not clear:
-			continue
-		var v := _crystals.size() % 3
-		_add(d, v, rng.randf() * TAU, rng.randf_range(1.2, 1.7))
+	for b in PER_BODY:
+		var want: int = PER_BODY[b]
+		var made := 0
+		var tries := 0
+		var r := Worlds.radius(b)
+		var c0 := Worlds.centre(b)
+		while made < want and tries < 2000:
+			tries += 1
+			var d := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
+			if b == 0 and d.dot(start) > cos(4.0 / r):
+				continue
+			# the snowy planetoid: mostly on and round its snow islands
+			if b == 3 and Worlds.edge(b, c0 + d * r) > 2.0 and rng.randf() < 0.7:
+				continue
+			var p := c0 + d * r
+			var clear := true
+			for o in obstacles:
+				if (o["at"] as Vector3).distance_to(p) < 2.6:
+					clear = false
+					break
+			for c in _crystals:
+				if (c["at"] as Vector3).distance_to(p) < 3.5:
+					clear = false
+					break
+			if not clear:
+				continue
+			var v := _crystals.size() % 3
+			_add(b, d, v, rng.randf() * TAU, rng.randf_range(1.2, 1.7))
+			made += 1
 
 
-func _add(d: Vector3, v: int, turn: float, size: float) -> void:
-	var r := _ground(d)
-	var at := d * (r - 0.04)
+func _add(b: int, d: Vector3, v: int, turn: float, size: float) -> void:
+	var r := _ground(b, d)
+	var at := Worlds.centre(b) + d * (r - 0.04)
 	var mi := MeshInstance3D.new()
 	mi.mesh = _meshes["crystal_" + "abc"[v]]
 	mi.material_override = _material
@@ -91,15 +102,16 @@ func _add(d: Vector3, v: int, turn: float, size: float) -> void:
 	mi.global_transform = Transform3D(Basis(side, d, side.cross(d)).orthonormalized().scaled(Vector3.ONE * size), at)
 	var ob := {"at": at, "radius": RADIUS[v] * size, "soft": true, "off": false}
 	obstacles.append(ob)
-	_crystals.append({"node": mi, "at": at, "up": d, "radius": RADIUS[v] * size, "obstacle": ob, "wait": 0.0, "size": size})
+	_crystals.append({"node": mi, "at": at, "up": d, "body": b, "radius": RADIUS[v] * size, "obstacle": ob, "wait": 0.0, "size": size})
 
 
-## The ground's radius under a direction (snow islands stand above the ice).
-func _ground(d: Vector3) -> float:
-	var space := get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(d * (Planet.R_ICE + 6.0), d * (Planet.R_ICE - 3.0))
-	var hit := space.intersect_ray(q)
-	return (hit["position"] as Vector3).length() if not hit.is_empty() else Planet.R_ICE
+## The ground's distance from body b's centre in direction d (snow islands stand above the ice).
+func _ground(b: int, d: Vector3) -> float:
+	var c := Worlds.centre(b)
+	var r := Worlds.radius(b)
+	var q := PhysicsRayQueryParameters3D.create(c + d * (r + 6.0), c + d * (r - 3.0))
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return ((hit["position"] as Vector3) - c).length() if not hit.is_empty() else r
 
 
 func _physics_process(delta: float) -> void:
@@ -156,7 +168,7 @@ func _smash(c: Dictionary, by: Skater) -> void:
 		out = (out - up * out.dot(up)).normalized()
 		var v := out * randf_range(1.5, 4.0) + away * 2.0 + up * randf_range(2.0, 5.0) + by.vel * 0.4
 		var spin := Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)) * 12.0
-		_shards.append({"node": sh, "vel": v, "spin": spin, "life": randf_range(1.6, 2.4)})
+		_shards.append({"node": sh, "body": c["body"], "vel": v, "spin": spin, "life": randf_range(1.6, 2.4)})
 	SpinFx.sparkles(self, at + up * 0.5, up)
 	smashed.emit(at, by)
 
@@ -168,15 +180,17 @@ func _fly(delta: float) -> void:
 		var s: Dictionary = _shards[i]
 		var n: MeshInstance3D = s["node"]
 		var p := n.global_position
-		var up := p.normalized()
+		var b: int = s["body"]
+		var c := Worlds.centre(b)
+		var up := (p - c).normalized()
 		var v: Vector3 = s["vel"]
 		v -= up * Planet.GRAVITY * delta
 		p += v * delta
-		var r := Planet.R_ICE + 0.02
-		if Planet.inside_pond(p) < 0.0:
+		var r := Worlds.radius(b) + 0.02
+		if Worlds.edge(b, p) < 0.0:
 			r += 0.3
-		if p.length() < r:
-			p = p.normalized() * r
+		if (p - c).length() < r:
+			p = c + (p - c).normalized() * r
 			var into := v.dot(up)
 			if into < 0.0:
 				v -= up * into * 1.35                # bounce a little
@@ -184,12 +198,12 @@ func _fly(delta: float) -> void:
 			s["spin"] = (s["spin"] as Vector3) * 0.9
 		s["vel"] = v
 		s["life"] -= delta
-		var b := n.global_basis
+		var bas := n.global_basis
 		var w: Vector3 = s["spin"]
 		if w.length() > 0.01:
-			b = Basis(w.normalized(), w.length() * delta) * b
+			bas = Basis(w.normalized(), w.length() * delta) * bas
 		var shrink := clampf(s["life"] / 0.4, 0.0, 1.0)
-		n.global_transform = Transform3D(b.orthonormalized().scaled(Vector3.ONE * maxf(shrink, 0.01)), p)
+		n.global_transform = Transform3D(bas.orthonormalized().scaled(Vector3.ONE * maxf(shrink, 0.01)), p)
 		if s["life"] <= 0.0:
 			n.queue_free()
 			_shards.remove_at(i)

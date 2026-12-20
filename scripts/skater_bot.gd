@@ -22,10 +22,14 @@ var _watch_next := false           # once it gets to its snow island, it stands 
 var _watching := 0.0               # seconds left watching the skaters from the snow
 var _shuffle := 0.0                # seconds until it shuffles a step or two while watching
 var _shuffle_to := Vector3.ZERO
+## The scene's launch stars and course (CPU penguins sometimes go for them).
+static var galaxy: Galaxy
+static var course: Course
 
 
 func _init(s: Skater, seed_value: int) -> void:
 	skater = s
+	s.wants_launch = false      # only flies when it chose a star (not by skating over one)
 	_rng.seed = seed_value
 	_pace = _rng.randf_range(0.75, 1.0)
 	_move_wait = _rng.randf_range(2.0, 6.0)
@@ -41,10 +45,11 @@ func think(delta: float) -> Array:
 	var up := s.up
 	if _watching > 0.0 or (_watch_next and s.walking and (_target - s.position).length() < 1.6):
 		return _watch(delta)
-	var to_t := _target.normalized() - up * _target.normalized().dot(up)
-	if to_t.length() < 2.5 / Planet.R_ICE or _target_time <= 0.0:
+	var c := Worlds.centre(s.body)
+	var to_t := (_target - c).normalized() - up * (_target - c).normalized().dot(up)
+	if to_t.length() < (0.3 if s.wants_launch else 2.5) / Worlds.radius(s.body) or _target_time <= 0.0 or Worlds.nearest(_target) != s.body:
 		_pick_target()
-		to_t = _target.normalized() - up * _target.normalized().dot(up)
+		to_t = (_target - c).normalized() - up * (_target - c).normalized().dot(up)
 	var want := to_t.normalized() if to_t.length() > 0.0001 else s.travel()
 	want = (want + _avoid() * 1.6).normalized() * _pace
 	if s.walking:
@@ -71,8 +76,8 @@ func think(delta: float) -> Array:
 		var roll := _rng.randf()
 		if roll < 0.4 and spd > 3.0 and _clear_ahead(6.0):
 			pressed["jump"] = true
-			var c := _rng.randf()
-			_chain_goal = 2 if c < 0.2 else (1 if c < 0.5 else 0)
+			var ch := _rng.randf()
+			_chain_goal = 2 if ch < 0.2 else (1 if ch < 0.5 else 0)
 		elif roll < 0.6 and not s.backward and spd > 2.0:
 			pressed["spin"] = true    # a tap: spin attack, coming out turned round
 			_back_time = _rng.randf_range(2.0, 5.0)
@@ -85,24 +90,50 @@ func think(delta: float) -> Array:
 	return [want, pressed, held]
 
 
-## Somewhere new, anywhere round the planet: mostly open ice 6-20 m on from where it is (so over a
-## few minutes it goes all the way round), sometimes up onto a snow island and back.
+## Somewhere new, anywhere round its planetoid: mostly open ice 6-20 m on from where it is (so over a
+## few minutes it goes all the way round), sometimes up onto a snow island to watch, now and then
+## through a slalom line or a line of rings, or onto a launch star off to another planetoid.
 func _pick_target() -> void:
-	var here := skater.position.normalized() if skater.position.length() > 1.0 else Vector3.UP
-	var snow := _rng.randf() < 0.3
+	var s := skater
+	var c := Worlds.centre(s.body)
+	var r := Worlds.radius(s.body)
+	_watch_next = false
+	s.wants_launch = false
+	var roll := _rng.randf()
+	# a star now and then: rarely off home, more often back from the others, so most stay round the player
+	if roll < (0.04 if s.body == 0 else 0.1) and galaxy != null:
+		var pad := galaxy.pad_near(s, 90.0)
+		if not pad.is_empty():
+			_target = pad["at"]
+			s.wants_launch = true
+			_target_time = 25.0
+			return
+	elif roll < 0.2 and course != null:
+		var near := []
+		for sp in course.spots:
+			if sp["body"] == s.body and (sp["at"] as Vector3).distance_to(s.position) < 25.0:
+				near.append(sp)
+		if not near.is_empty():
+			_target = near[_rng.randi() % near.size()]["at"]
+			_target_time = 15.0
+			return
+	var here := (s.position - c).normalized()
+	var has_snow: bool = s.body == 0 or (Worlds.BODIES[s.body] as Dictionary).has("islands")
+	var snow := has_snow and _rng.randf() < 0.3
 	for _try in 60:
 		var side := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
 		side = side - here * side.dot(here)
 		if side.length() < 0.05:
 			continue
-		var arc := _rng.randf_range(6.0, 20.0) / Planet.R_ICE
+		var arc := _rng.randf_range(6.0, 20.0) / r
 		var d := (here * cos(arc) + side.normalized() * sin(arc)).normalized()
-		var edge := Planet.inside_pond(d * Planet.R_ICE)
+		var edge := Worlds.edge(s.body, c + d * r)
 		if (snow and edge < -1.0) or (not snow and edge > 2.0):
-			_target = d * Planet.R_ICE
-			_target_time = 14.0 if snow else _rng.randf_range(6.0, 12.0)
+			_target = c + d * r
+			_target_time = 25.0 if snow else _rng.randf_range(6.0, 12.0)
+			_watch_next = snow
 			return
-	_target = here * Planet.R_ICE
+	_target = c + here * r
 	_target_time = 1.0
 
 
@@ -126,7 +157,7 @@ func _watch(delta: float) -> Array:
 	if _shuffle_to != Vector3.ZERO:
 		var to := _shuffle_to - s.position
 		to -= s.up * to.dot(s.up)
-		if to.length() < 0.3 or _shuffle < -2.0 or Planet.inside_pond(_shuffle_to) > -0.6:
+		if to.length() < 0.3 or _shuffle < -2.0 or Worlds.edge(s.body, _shuffle_to) > -0.6:
 			_shuffle_to = Vector3.ZERO
 			_shuffle = _rng.randf_range(3.0, 7.0)
 		else:
@@ -180,4 +211,4 @@ func _away(from: Vector3, at: Vector3, radius: float, reach: float, up: Vector3)
 func _clear_ahead(dist: float) -> bool:
 	var s := skater
 	var p := s.position + s.vel.normalized() * dist
-	return Planet.inside_pond(p) > 1.5 and _avoid().length() < 0.2
+	return Worlds.edge(s.body, p) > 1.5 and _avoid().length() < 0.2

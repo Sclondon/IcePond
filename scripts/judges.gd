@@ -9,13 +9,13 @@ extends Node3D
 const CARD := preload("res://models/props/score_card.glb")
 const NUMBERS := preload("res://textures/props/card_numbers.png")
 const CARD_GRIP := 0.08             # how far up the panel's sides the flipper tips hold it (m)
-## Which bare snow islands (Planet.ISLANDS) have a panel, and which way round from the island's
-## middle the panel stands (radians).
-const PANELS := [[8, 0.4], [10, 2.2], [13, 4.1], [11, 5.3]]
+## Where the panels are: [body, which snow island (Planet.ISLANDS, or the body's own), which way
+## round from the island's middle the panel stands (radians)].
+const PANELS := [[0, 8, 0.4], [0, 10, 2.2], [0, 13, 4.1], [0, 11, 5.3], [3, 1, 0.5], [3, 3, 2.0]]
 const PER_PANEL := 2
 ## How far the player can be for a panel to watch it and score its tricks (m).
 const RANGE := 15.0
-const BASE := {"axel": 5, "axel2": 7, "axel3": 9, "spin_attack": 6}
+const BASE := {"axel": 5, "axel2": 7, "axel3": 9, "spin_attack": 6, "slalom": 8}
 
 var player: Skater
 ## Penguins bump off the judges (added here as soft obstacles).
@@ -30,10 +30,13 @@ func _ready() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 909
 	for pi in PANELS.size():
-		var isl: Array = Planet.ISLANDS[PANELS[pi][0]]
+		var b: int = PANELS[pi][0]
+		var list: Array = Planet.ISLANDS if b == 0 else Worlds.BODIES[b]["islands"]
+		var isl: Array = list[PANELS[pi][1]]
+		var rb := Worlds.radius(b)
 		var c := Planet.dir_of(isl[0], isl[1])
-		var side := c.cross(Vector3(0.3, 1.0, 0.2)).normalized().rotated(c, PANELS[pi][1])
-		var reach := (float(isl[2]) - 1.0) / Planet.R_ICE
+		var side := c.cross(Vector3(0.3, 1.0, 0.2)).normalized().rotated(c, PANELS[pi][2])
+		var reach := (float(isl[2]) - 1.0) / rb
 		var spot := (c * cos(reach) + side * sin(reach)).normalized()
 		var across := spot.cross(side).normalized()
 		for j in PER_PANEL:
@@ -42,8 +45,8 @@ func _ready() -> void:
 			s.look = Skater.random_look(rng.randi())
 			s.cloth_number = 200 + pi * 4 + j
 			add_child(s)
-			var at := (spot + across * (j - (PER_PANEL - 1) * 0.5) * 0.8 / Planet.R_ICE).normalized() * Planet.R_ICE
-			s.place(at, side)
+			var at := Worlds.centre(b) + (spot + across * (j - (PER_PANEL - 1) * 0.5) * 0.8 / rb).normalized() * rb
+			s.place(at, side, b)
 			obstacles.append({"at": s.global_position, "radius": 0.3, "soft": true})
 			var card: Node3D = CARD.instantiate()
 			s.add_child(card)
