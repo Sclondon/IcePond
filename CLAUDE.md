@@ -406,6 +406,24 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Alternatives: a physics body for the sled (a RigidBody would need gravity to a planetoid's centre and would
   fight the penguins' own movement), a separate network message for sled state (a protocol change on the server).
 
+### Decision: memory on phones (2026-12-20, after the user: "It just crashes now", Chrome on iPhone in Wayside Station, the page killed)
+- Measured (`tests/mem_probe.gd`, desktop window 450x800, itemised textures): video memory 166 MB (130 before
+  the planetoids, unchanged by the run-up and comet pushes); Close Encounters, which runs on the user's iPhone,
+  72 MB. The big items: the sun's shadow map (4096 square on the web, 32 MB: the web does not get the phone
+  app's 2048), the home trails target 16 MB, ice marks 16 MB, three planetoid trails 12 MB, the ornaments'
+  sheets 16 MB, every penguin model's own two textures (never shown: the cel material replaces them) ~1.5 MB a
+  kind, and the screen's 3D buffers (colour, depth, glow) about 17 bytes a pixel, ~50 MB on a three-times-dense
+  phone screen. WASM heap 156 MB in the browser (the same in the older builds).
+- What (Claude's pick): on phones in a browser (`Worlds.low_mem`: `web_ios`, `web_android`, an iPad, or
+  `--lowmem`) the shadow map is 2048, the ice marks a 1024 copy (`textures/ice/ice_marks_1k.png`, made by
+  resizing; repaint both if the painter changes), the planetoids' trails 512, and the 3D drawn at no more than
+  1.3 million pixels and scaled up (`main._fit_3d`, `scaling_3d_scale`). Everywhere: the penguin models no longer
+  import their unused textures (`embedded_image_handling` 0), and those PNGs are left out of the export. Home's
+  trails stay 2048 (at 1024 the lines went thick and blocky). Kinds, CPU penguins and the sky are unchanged.
+- Result at 450x800: video 166 -> 116 MB (desktop browsers 150), plus the 3D buffer cap on a real phone screen.
+- Best practice: budget GPU memory per platform and lower render targets and resolution on phones (Godot's
+  own `.mobile` overrides do the same for phone apps, but a browser on a phone gets the desktop defaults).
+
 ### Decision: the ice (Claude's pick)
 - What: the ice is a thin transparent shell (`ice_surface` in pond.glb) over real models of the bed and the frozen
   things. One shader (`shaders/ice.gdshader`) draws the shell: tint, transparency that rises at glancing angles,

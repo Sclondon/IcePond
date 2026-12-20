@@ -9,7 +9,6 @@ const POND := preload("res://models/pond/pond.glb")
 const ICE := preload("res://shaders/ice.gdshader")
 const SNOW := preload("res://shaders/snow.gdshader")
 const NOISE := preload("res://textures/ice/noise.png")
-const MARKS := preload("res://textures/ice/ice_marks.png")
 const FOG := preload("res://textures/ice/ice_fog.png")
 
 ## Where the trees stand on the snow islands, (position, up: straight out from the planet's
@@ -57,13 +56,21 @@ var _frame := 0
 var _snow: CPUParticles3D
 var _snow_follow: Node3D
 var _args := {}
+## Most 3D pixels drawn on a phone (about a twice-dense phone screen; a three-times one has ~3 million).
+const PHONE_3D_PIXELS := 1300000.0
 
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	# phones in a browser (an iPad says it is a Mac, so: a Mac with a touch screen)
+	Worlds.low_mem = _args.has("lowmem") or OS.has_feature("web_ios") or OS.has_feature("web_android") \
+			or (OS.has_feature("web_macos") and DisplayServer.is_touchscreen_available())
 	Controls.setup()
+	if Worlds.low_mem:
+		get_viewport().size_changed.connect(_fit_3d)
+		_fit_3d()
 	_world()
 	_planet()
 	_trees()
@@ -141,6 +148,15 @@ func _ready() -> void:
 	combo.banked.connect(_post_score)
 
 
+## Phones: the 3D is drawn at no more than PHONE_3D_PIXELS and scaled up to the screen, so its
+## buffers (colour, depth, glow: ~17 bytes a pixel) stay small on a phone's three-times-dense screen.
+func _fit_3d() -> void:
+	var size := DisplayServer.window_get_size()
+	var px := maxf(float(size.x * size.y), 1.0)
+	var most := float(_args.get("px3d", str(PHONE_3D_PIXELS)))
+	get_viewport().scaling_3d_scale = clampf(sqrt(most / px), 0.25, 1.0)
+
+
 ## A banked combo to the arcade's leaderboard (best single combo; the site keeps the best).
 func _post_score(total: int) -> void:
 	if total <= _posted or not OS.has_feature("web"):
@@ -175,6 +191,9 @@ func _world() -> void:
 	sun.light_color = Color(1.0, 0.82, 0.62)
 	sun.light_energy = 1.25
 	sun.shadow_enabled = true
+	if Worlds.low_mem:
+		# the shadow map is 4096 square by default on the web (32 MB); a phone app's own default is 2048
+		RenderingServer.directional_shadow_atlas_set_size(2048, true)
 	sun.directional_shadow_max_distance = 45.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(sun)
@@ -199,7 +218,7 @@ func _planet() -> void:
 	add_child(trails)
 	ice_material = ShaderMaterial.new()
 	ice_material.shader = ICE
-	ice_material.set_shader_parameter(&"marks", MARKS)
+	ice_material.set_shader_parameter(&"marks", load("res://textures/ice/ice_marks_1k.png" if Worlds.low_mem else "res://textures/ice/ice_marks.png"))
 	ice_material.set_shader_parameter(&"fog_map", FOG)
 	ice_material.set_shader_parameter(&"noise_tex", NOISE)
 	ice_material.set_shader_parameter(&"scratches", trails.get_texture())

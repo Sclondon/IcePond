@@ -51,7 +51,7 @@ func _ready() -> void:
 		root.position = Worlds.centre(b)
 		add_child(root)
 		var trails := IceTrails.new()
-		trails.size_px = 1024
+		trails.size_px = 512 if Worlds.low_mem else 1024
 		trails.centre = Worlds.centre(b)
 		trails.radius = r
 		add_child(trails)

@@ -21,6 +21,10 @@ const BODIES := [
 ## 3 m toward its point and drops off there, launching along the heading (build_planetoids.py RAMPS).
 const RAMPS := [[0.35, 0.0, 0.0], [1.1, 1.9, 1.2], [1.6, -1.3, 2.6], [2.2, 3.0, 0.4], [2.7, -2.4, 4.0]]
 
+## Phones in a browser (iPhone and Android web, or --lowmem): smaller maps and shadows, so the page
+## fits in the memory a phone gives a tab (see CLAUDE.md, "Decision: memory on phones"). Set by main.
+static var low_mem := false
+
 ## Each body's trails in its ice (set by the scene; IceTrails), by body number.
 static var trails: Array = []
 
