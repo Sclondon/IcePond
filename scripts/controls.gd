@@ -3,10 +3,11 @@ class_name Controls
 ## Keys and buttons are only shortcuts: every action has a button on screen (TouchControls).
 ##
 ##   move     WASD / arrows / left stick / the on-screen stick
-##   jump     Space / pad A        spin   E or Q / pad X or Y (tap: turn round, hold: spin)
+##   jump     Space / pad A        spin   E or Q / pad X or Y (tap: spin attack and turn round, hold: stop and spin)
 ##   stop     Shift / pad B
+##   belly    C or Ctrl / pad right shoulder (dive onto the belly; again or jump to pop up)
 
-const ACTIONS := ["jump", "spin", "stop"]
+const ACTIONS := ["jump", "spin", "stop", "belly"]
 
 
 static func setup() -> void:
@@ -17,6 +18,7 @@ static func setup() -> void:
 	_add("jump", [KEY_SPACE], [JOY_BUTTON_A], [])
 	_add("spin", [KEY_E, KEY_Q], [JOY_BUTTON_X, JOY_BUTTON_Y], [])
 	_add("stop", [KEY_SHIFT], [JOY_BUTTON_B], [])
+	_add("belly", [KEY_C, KEY_CTRL], [JOY_BUTTON_RIGHT_SHOULDER], [])
 
 
 static func _add(action: String, keys: Array, buttons: Array, axes: Array) -> void:

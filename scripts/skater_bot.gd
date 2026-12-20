@@ -17,6 +17,9 @@ var _hold := ""                    # a button held down for a while (the spin)
 var _hold_time := 0.0
 var _chain_goal := 0               # how many more axels to chain off the landings
 var _back_time := 0.0              # seconds left skating backward
+var _belly_time := 0.0             # seconds left on its belly
+var _sled_goal := false            # heading for a sled seat: hops on when there
+var _ride_time := 0.0
 var _pace := 1.0
 var _watch_next := false           # once it gets to its snow island, it stands and watches
 var _watching := 0.0               # seconds left watching the skaters from the snow
@@ -47,7 +50,7 @@ func think(delta: float) -> Array:
 		return _watch(delta)
 	var c := Worlds.centre(s.body)
 	var to_t := (_target - c).normalized() - up * (_target - c).normalized().dot(up)
-	if to_t.length() < (0.3 if s.wants_launch else 2.5) / Worlds.radius(s.body) or _target_time <= 0.0 or Worlds.nearest(_target) != s.body:
+	if to_t.length() < (0.3 if s.wants_launch or _sled_goal else 2.5) / Worlds.radius(s.body) or _target_time <= 0.0 or Worlds.nearest(_target) != s.body:
 		_pick_target()
 		to_t = (_target - c).normalized() - up * (_target - c).normalized().dot(up)
 	var want := to_t.normalized() if to_t.length() > 0.0001 else s.travel()
@@ -55,6 +58,20 @@ func think(delta: float) -> Array:
 	if s.walking:
 		want *= 0.8
 
+	# going for a sled: hop on when right by the seat; riding: off again after a while
+	if _sled_goal and s.mode == Skater.Mode.SKATE and (_target - s.position).length() < 1.1:
+		pressed["jump"] = true
+		_sled_goal = false
+	if s.mode == Skater.Mode.SLED:
+		if _ride_time <= 0.0:
+			_ride_time = _rng.randf_range(8.0, 20.0)
+		_ride_time -= delta
+		if _ride_time <= 0.0:
+			pressed["belly"] = true
+		elif s.seat == 0 and _rng.randf() < delta * 0.15:
+			pressed["jump" if _rng.randf() < 0.6 else "spin"] = true
+		return [want, pressed, held]
+	_ride_time = 0.0
 	# moves, only on the ice and only skating along
 	_move_wait -= delta
 	if _hold != "":
@@ -62,6 +79,10 @@ func think(delta: float) -> Array:
 		_hold_time -= delta
 		if _hold_time <= 0.0:
 			_hold = ""
+	if _belly_time > 0.0:
+		_belly_time -= delta
+		if _belly_time <= 0.0 and s.mode == Skater.Mode.BELLY:
+			pressed["belly"] = true
 	if _back_time > 0.0:
 		_back_time -= delta
 		if _back_time <= 0.0 and s.mode == Skater.Mode.SKATE and s.backward and not s.walking:
@@ -85,6 +106,9 @@ func think(delta: float) -> Array:
 			pressed["spin"] = true
 			_hold = "spin"
 			_hold_time = _rng.randf_range(1.2, 3.0)
+		elif roll < 0.9 and spd > 3.0 and not s.backward:
+			pressed["belly"] = true    # a belly slide, up again after a while
+			_belly_time = _rng.randf_range(1.5, 4.0)
 		elif spd > 3.0:
 			pressed["stop"] = true
 	return [want, pressed, held]
@@ -99,6 +123,7 @@ func _pick_target() -> void:
 	var r := Worlds.radius(s.body)
 	_watch_next = false
 	s.wants_launch = false
+	_sled_goal = false
 	var roll := _rng.randf()
 	# a star now and then: rarely off home, more often back from the others, so most stay round the player
 	if roll < (0.04 if s.body == 0 else 0.1) and galaxy != null:
@@ -107,6 +132,13 @@ func _pick_target() -> void:
 			_target = pad["at"]
 			s.wants_launch = true
 			_target_time = 25.0
+			return
+	elif roll < 0.3 and roll >= 0.2 and Skater.sleds != null:
+		var seat_at: Vector3 = Skater.sleds.free_seat_near(s, 30.0)
+		if seat_at != Vector3.INF:
+			_target = seat_at
+			_sled_goal = true
+			_target_time = 15.0
 			return
 	elif roll < 0.2 and course != null:
 		var near := []

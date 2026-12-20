@@ -703,6 +703,86 @@ def card_show(f):
     return p
 
 
+BELLY_LIFT = None
+
+
+def belly_lift():
+    """How far a penguin lying on its belly (lean 84) must be raised so its belly just rests on the
+    ice: posed once, the lowest point of the body (not flippers or feet) measured, per kind."""
+    global BELLY_LIFT
+    if BELLY_LIFT is None:
+        names = {g.index: g.name for g in body_ob.vertex_groups}
+        own = []
+        for v in body_ob.data.vertices:
+            best = max(v.groups, key=lambda g: g.weight, default=None)
+            if best and not names[best.group].startswith(("flipper", "foot")):
+                own.append(v.index)
+        act = rig.animation_data.action
+        rig.animation_data.action = None
+        apply(P(lean=84, follow=True, head=44, neck=22))
+        bpy.context.view_layer.update()
+        ev = body_ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        em = ev.to_mesh()
+        low = min(em.vertices[i].co.z for i in own)
+        ev.to_mesh_clear()
+        rig.animation_data.action = act
+        BELLY_LIFT = GROUND - low + 0.01
+        print("BELLY LIFT", round(BELLY_LIFT, 3))
+    return BELLY_LIFT
+
+
+def belly(f, side=0.0):
+    """Sliding on its belly (the user's batch 4 brief via the coordinator): lying flat, head up
+    looking ahead, flippers swept back along its sides, feet trailing together; a slow wiggle of
+    the feet. side +1 leans into a left turn (rolls left, the inside flipper out as a rudder)."""
+    w = math.sin(cyc(f, 24))
+    b = math.sin(cyc(f, 24, 0.25))
+    p = P(lean=84, drop=-belly_lift() + 0.004 * b, roll=-14 * side, head=44 + 2 * b, neck=22,
+          head_yaw=10 * side, follow=True,
+          fr=flip_spec(lerp(8, 48, max(0.0, -side)), 60 + 4 * b), fl=flip_spec(lerp(8, 48, max(0.0, side)), 60 + 4 * b),
+          foot_r=foot_spec(x=-0.04, z=0.03 + 0.03 * max(0.0, w), pitch=-40), foot_l=foot_spec(x=-0.04, z=0.03 + 0.03 * max(0.0, -w), pitch=-40),
+          tail=-10)
+    return p
+
+
+def belly_dive(f):
+    """From a glide, a crouch and a dive forward onto the belly (10 frames)."""
+    k = f / 9.0
+    crouch = math.sin(math.pi * min(1.0, k / 0.4))
+    lie = sm((k - 0.2) / 0.7)
+    p = glide(0)
+    p["drop"] += 0.08 * crouch
+    p["lean"] += 14 * crouch
+    p["fr"] = flip_spec(lerp(p["fr"]["spread"], 70, crouch), lerp(p["fr"]["sweep"], -40, crouch))
+    p["fl"] = flip_spec(lerp(p["fl"]["spread"], 70, crouch), lerp(p["fl"]["sweep"], -40, crouch))
+    out = mix(p, belly(0), lie)
+    out["follow"] = lie > 0.3
+    return out
+
+
+def belly_up(f):
+    """Pops back up off the belly with a push of the flippers, onto its feet gliding (12 frames)."""
+    k = f / 11.0
+    push = math.sin(math.pi * min(1.0, k / 0.5))
+    p = belly(0)
+    p["fr"] = flip_spec(lerp(18, 40, push), lerp(70, 10, push))
+    p["fl"] = flip_spec(lerp(18, 40, push), lerp(70, 10, push))
+    end = glide(0)
+    out = mix(p, end, sm((k - 0.15) / 0.75))
+    out["follow"] = k < 0.5
+    return out
+
+
+def sled_sit(f):
+    """Sitting on a sled (the game lifts it onto the seat): bottom down, feet out in front braced,
+    flippers forward holding on, a gentle rock."""
+    b = math.sin(cyc(f, 48))
+    return P(lean=-18 + 2 * b, drop=0.30, head=6 - 2 * b, neck=4, roll=1.5 * b,
+             fr=flip_spec(40, -38), fl=flip_spec(40, -38),
+             foot_r=foot_spec(x=0.04, y=0.26, z=0.08, pitch=-30, yaw=10),
+             foot_l=foot_spec(x=0.04, y=0.26, z=0.08, pitch=-30, yaw=10))
+
+
 def fall(f):
     if f < 6:
         w = math.sin(f * 1.7)
@@ -847,6 +927,12 @@ def build_clips():
     make_clip("card_show", 59, card_show, False)
     make_clip("fall", 20, fall, False)
     make_clip("get_up", 20, get_up, False)
+    make_clip("belly_dive", 10, belly_dive, False)
+    make_clip("belly", 24, belly, True)
+    make_clip("belly_l", 24, lambda f: belly(f, 1.0), True)
+    make_clip("belly_r", 24, lambda f: belly(f, -1.0), True)
+    make_clip("belly_up", 12, belly_up, False)
+    make_clip("sled_sit", 48, sled_sit, True)
 
 
 # ------------------------------------------------------------------ checks

@@ -6,6 +6,8 @@ extends Node3D
 ## flippers; raising it is the Blender clip `card_show`. Higher for triples, clean landings and tricks in quick succession,
 ## low for falls. Local to each game: online, every player's own judges react to that player.
 
+signal card(score: int)             # a judge held up a card for the player
+
 const CARD := preload("res://models/props/score_card.glb")
 const NUMBERS := preload("res://textures/props/card_numbers.png")
 const CARD_GRIP := 0.08             # how far up the panel's sides the flipper tips hold it (m)
@@ -107,6 +109,7 @@ func _physics_process(delta: float) -> void:
 			if j["wait"] < 0.0 and s.mode == Skater.Mode.SKATE:
 				_set_number(j, j["score"])
 				s.show_card()
+				card.emit(j["score"])
 		(j["card"] as Node3D).visible = s.mode == Skater.Mode.CARD
 		s.drive(delta, Vector3.ZERO, none, none)
 		_hold_card(j)

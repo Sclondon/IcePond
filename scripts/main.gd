@@ -50,6 +50,9 @@ var galaxy: Galaxy
 var course: Course
 var crystals: IceCrystals
 var judges: Judges
+var combo: Combo
+var sleds: Sleds
+var _posted := 0
 var _frame := 0
 var _snow: CPUParticles3D
 var _snow_follow: Node3D
@@ -109,6 +112,9 @@ func _ready() -> void:
 	course.scored.connect(_on_course)
 	SkaterBot.galaxy = galaxy
 	SkaterBot.course = course
+	sleds = Sleds.new()
+	sleds.skaters = arena.skaters
+	add_child(sleds)
 	cam = SkateCam.new()
 	cam.skater = skater
 	cam.process_physics_priority = 10
@@ -120,7 +126,27 @@ func _ready() -> void:
 	var ui := CanvasLayer.new()
 	add_child(ui)
 	ui.add_child(TouchControls.new())
+	# the combo (scored tricks) and its readout; a banked combo goes to the arcade's leaderboard
+	combo = Combo.new()
+	combo.skater = skater
+	ui.add_child(combo)
+	skater.trick.connect(combo.add)
+	course.scored.connect(func(kind: String) -> void: combo.add(kind))
+	crystals.smashed.connect(func(_at: Vector3, by: Skater) -> void:
+		if by == skater:
+			combo.add("crystal"))
+	judges.card.connect(func(_score: int) -> void:
+		if combo.active():
+			combo.add("card"))
+	combo.banked.connect(_post_score)
 
+
+## A banked combo to the arcade's leaderboard (best single combo; the site keeps the best).
+func _post_score(total: int) -> void:
+	if total <= _posted or not OS.has_feature("web"):
+		return                         # (only a better one than this visit has sent)
+	_posted = total
+	JavaScriptBridge.eval("window.parent.postMessage({type: 'PLAYER_DIED', score: %d}, '*')" % total)
 
 ## A clean slalom run: the judges near by score it.
 func _on_course(kind: String) -> void:
@@ -177,6 +203,8 @@ func _planet() -> void:
 	ice_material.set_shader_parameter(&"fog_map", FOG)
 	ice_material.set_shader_parameter(&"noise_tex", NOISE)
 	ice_material.set_shader_parameter(&"scratches", trails.get_texture())
+	snow_material.set_shader_parameter(&"grooves", trails.get_texture())     # belly slides' grooves
+	snow_material.set_shader_parameter(&"groove", 1.0)
 	for n in ["ground", "ice_surface"]:
 		var mi := _mesh(pond, n)
 		if mi == null:
@@ -289,6 +317,7 @@ func _physics_process(delta: float) -> void:
 		held[a] = Input.is_action_pressed(a)
 	skater.drive(delta, want, pressed, held)
 	arena.step(delta)
+	sleds.step(delta)
 	_frame += 1
 	# snow falls round the skater toward the planet's centre; the box goes with it but never turns
 	# with its facing (world space flakes, gravity along the local down)

@@ -4,7 +4,7 @@ A penguin ice skating on a little frozen planet in space (ice all over, snow isl
 skating (gliding momentum, wide carves, gentle push strides, spins and jumps; our own game, art and sound).
 Sister project of Fish & Slips (`../new-game-project`): the penguin, its rig, its cel shader and its textures are
 copied from there. Godot 4.7+ (runs on 4.8), GL Compatibility, Jolt, phone first (portrait). On the arcade as
-"Waddle Waltz" (open, featured, no scores): github.com/Sclondon/IcePond, served at sclondon.github.io/IcePond/build/.
+"Waddle Waltz" (open, featured; the leaderboard is the best single combo): github.com/Sclondon/IcePond, served at sclondon.github.io/IcePond/build/.
 Web build: `"$G" --headless --path . --export-release "Web" build/index.html`, commit `build/`, push, bump the cart's `?v=`.
 
 ## Play
@@ -17,11 +17,19 @@ Web build: `"$G" --headless --path . --export-release "Web" build/index.html`, c
 | big button (an up arrow) | Space | A | jump: an axel; press again right as it lands for a double, then a triple. On snow, a hop |
 | spiral | E or Q | X or Y | tap: spin attack, coming out turned round (forward <-> backward); hold: spin on the spot, braking to a stop, until let go |
 | an X | Shift | B | hockey stop |
+| a down arrow | C or Ctrl | right shoulder | belly slide: dive onto the belly (in the air: land into one); again or jump to pop up |
 
 The stick steers in every move (in the air, the spin attack, stops) except a held spin, which stops you on the spot.
 
 On the snow the penguin waddles (walks at the stick's pace); back on the ice it slides again. Hitting a tree fast
 knocks it over.
+
+Tricks make a combo (the number at the top): every trick refills a timer round it; different tricks raise the
+multiplier, repeats add less; when the timer runs out the combo banks (points x multiplier), and a fall loses it.
+The best single combo is kept on the device (the star, top right) and sent to the arcade's leaderboard.
+
+Sleds stand about the planets: jump right by one to sit in it. The first on drives (stick: push along and steer;
+jump: hop; spin: spin it round; belly: bail out); others ride behind (jump or belly to get off).
 
 Three more planetoids hang round the home one: skate onto a gold star to be flung to another. Slalom gates light up
 as you pass between them; rings float at the heights a single, double or triple axel reaches.
@@ -45,6 +53,8 @@ Two copies on a local server: `sh tools/arena_net_test.sh <scareathon-v3>/server
   (`Galaxy`): the planetoids (`tools/build_planetoids.py` -> `models/planets/planetoids.glb`) and the launch stars.
   `scripts/course.gd` (`Course`): slalom gates and rings (`models/props/course.glb`, `shaders/flag.gdshader`).
   `scripts/spin_fx.gd` (`SpinFx`): the spin attack's and jumps' effects. `scripts/judges.gd`, `scripts/ice_crystals.gd`.
+  `scripts/combo.gd` (`Combo`): the combo, its readout and the best combo. `scripts/sleds.gd` (`Sleds`): the sleds
+  (`tools/build_props.py` -> `models/props/sled.glb`). `tests/batch4_look.gd`: belly slide, sled and combo runs.
 - `shaders/ice.gdshader` (the ice), `shaders/snow.gdshader` (snow, triplanar copy of Fish & Slips'),
   `shaders/space_sky.gdshader`, `shaders/penguin_cel.gdshader` (Fish & Slips', unchanged), `shaders/flag.gdshader`
   (the slalom pennants). With the trees'

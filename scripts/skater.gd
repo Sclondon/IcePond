@@ -18,7 +18,7 @@ signal fell
 
 signal trick(name: String, clean: bool)
 
-enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL, SIT, GET_UP, SPIN_ATTACK, CARD, LAUNCH }
+enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL, SIT, GET_UP, SPIN_ATTACK, CARD, LAUNCH, BELLY_DIVE, BELLY, BELLY_UP, SLED }
 
 @export_group("Speed")
 ## Top speed forward and backward on ice (m/s).
@@ -76,6 +76,13 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var fall_speed := 3.5
 ## Speed of a hop on snow off the ground (m/s): 4 is about a third of a metre high.
 @export var hop_rise := 4.0
+## On a sled: pushing along with the stick, gliding, steering, hopping (driver only).
+@export var sled_push := 3.0
+@export var sled_speed := 9.0
+@export var sled_drag_ice := 0.3
+@export var sled_drag_snow := 1.4
+@export var sled_turn := 1.6
+@export var sled_hop := 3.6
 ## The jump's arc (the user: "more natural and fluid with an apex"): rising, gravity x `rise_grav`; near
 ## the top (rise speed within `hang_speed`) x `hang_grav`, a slight hang; falling x `fall_grav`.
 @export var rise_grav := 1.0
@@ -101,13 +108,21 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var attack_cool := 0.6
 ## A held spin brakes to a stop this hard (m/s^2): quick but smooth.
 @export var spin_brake := 7.0
+## The belly slide (dive with the belly button; press it again or jump to pop up): a burst on the
+## dive, then very little friction on ice, a little more on snow (tobogganing), steered slowly.
+@export var belly_burst := 2.2
+@export var belly_drag_ice := 0.22
+@export var belly_drag_snow := 0.8
+@export var belly_turn := 1.3
+@export var belly_min := 0.35
 
 const MODEL_LIFT := 0.700         # the feet's lowest point is this far below the model's origin
 ## Axel clip sets for single, double and triple.
 const AXELS := ["axel", "axel2", "axel3"]
 const STATE_OF := {Mode.SKATE: "", Mode.TURN: "", Mode.STOP: "", Mode.TAKEOFF: "", Mode.AIR: "",
 	Mode.LAND: "", Mode.SPIN_IN: "spin_in", Mode.SPIN: "spin", Mode.SPIN_OUT: "spin_out",
-	Mode.FALL: "fall", Mode.SIT: "fall", Mode.GET_UP: "get_up", Mode.SPIN_ATTACK: "spin_attack", Mode.CARD: "card_show"}
+	Mode.FALL: "fall", Mode.SIT: "fall", Mode.GET_UP: "get_up", Mode.SPIN_ATTACK: "spin_attack", Mode.CARD: "card_show",
+	Mode.BELLY_DIVE: "belly_dive", Mode.BELLY: "belly", Mode.BELLY_UP: "belly_up", Mode.SLED: "sled"}
 
 var up := Vector3.UP
 var fwd := Vector3.FORWARD
@@ -160,6 +175,8 @@ var _down := [false, false]        # each foot on the ice now
 var _was_on_ground := true
 var _jump_buffer := 0.0            # seconds left on a jump pressed just before touching down
 var _jump_back := false            # it took off skating backward
+var _dive_queued := false         # belly pressed in the air: lands straight into a slide
+var _belly_lean := 0.0
 var _air_rate := 1.0               # the air clip's speed, so its turns end as it lands
 var _puppet_rising := false
 var _pivot := 0.0                  # radians still to turn during a chained takeoff
@@ -172,6 +189,14 @@ var _ground_rate := 0.0           # how fast the ground under it has been rising
 var _flight := {}
 var _trail: CPUParticles3D
 var _spin_vis := 0.0               # the whole body turned round its up (spinning through space)
+## Riding a sled (`Sleds`): which, which seat (0 drives), and how high the seat lifts it.
+var sled := -1
+var seat := -1
+var ride_lift := 0.0
+var sled_angle := 0.0             # the sled spun round its driver (a spin on the sled)
+var _sled_spin := 0.0
+var off_sled := 0.0                # just bailed: no climbing straight back on (s)
+static var sleds: Node              # the game's Sleds (null in tests without them)
 var _attack_wait := 0.0           # seconds until another spin attack
 var _attack_back := false          # skating backward when the spin attack started (it comes out the other way)
 ## The effects of its spin attack and jumps (SpinFx, made once and reused).
@@ -467,6 +492,9 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	if mode == Mode.LAUNCH:
 		_launch_step(delta)
 		return
+	if mode == Mode.SLED:
+		_sled_drive(delta, want, pressed)
+		return
 	_mode_time += delta * (turn_rate if mode == Mode.TURN else 1.0)
 	var spd := vel.length()
 	var mag := minf(want.length(), 1.0)
@@ -480,14 +508,20 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	steer = move_toward(steer, steer_goal if can_steer else 0.0, delta * 4.0)
 
 	_jump_buffer = maxf(_jump_buffer - delta, 0.0)
+	off_sled = maxf(off_sled - delta, 0.0)
 	_attack_wait = maxf(_attack_wait - delta, 0.0)
 	if pressed.get("jump", false) and mode == Mode.AIR:
 		_jump_buffer = chain_early
+	if pressed.get("belly", false) and mode in [Mode.AIR, Mode.TAKEOFF]:
+		_dive_queued = true
 
 	match mode:
 		Mode.SKATE:
 			if pressed.get("jump", false):
-				_start_jump(0)
+				if sleds == null or not sleds.try_board(self, 1.3):
+					_start_jump(0)    # (right by a sled: jumps in)
+			elif pressed.get("belly", false) and spd > 0.4:
+				_dive()
 			elif walking:
 				pass                        # on snow: no spins, turn-arounds or stops
 			elif pressed.get("spin", false):
@@ -597,6 +631,19 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 			if _mode_time >= _mode_len:
 				backward = false
 				_skate()
+		Mode.BELLY_DIVE:
+			if _mode_time >= _mode_len:
+				mode = Mode.BELLY
+				_mode_time = 0.0
+				_set_state("belly")
+		Mode.BELLY:
+			if pressed.get("belly", false) or pressed.get("jump", false) or (spd < belly_min and _mode_time > 0.5):
+				_enter(Mode.BELLY_UP, "belly_up")
+		Mode.BELLY_UP:
+			vel = vel.move_toward(Vector3.ZERO, 1.0 * delta)
+			if _mode_time >= _mode_len:
+				backward = false
+				_skate()
 
 	if mode == Mode.SKATE:
 		if walking:
@@ -620,6 +667,8 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 		_drift(want, mag, spin_accel * delta, maxf(vel.length(), 1.5))
 	elif mode == Mode.STOP:
 		_drift(want, mag, spin_accel * delta, vel.length())     # steers the slide, never speeds it up
+	elif mode == Mode.BELLY_DIVE or mode == Mode.BELLY or mode == Mode.BELLY_UP:
+		_belly_step(delta, want, mag)
 	elif mode == Mode.AIR or mode == Mode.TAKEOFF or mode == Mode.LAND or mode == Mode.TURN:
 		vel = vel.move_toward(Vector3.ZERO, (0.1 if not walking else snow_brake * 0.5) * delta)
 
@@ -639,7 +688,8 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	_move(delta)
 	_bump_obstacles()
 	_apply_transform(delta)
-	_feet_step(delta)
+	if mode != Mode.SLED:
+		_feet_step(delta)
 	_cloth_step()
 
 
@@ -651,6 +701,142 @@ func _spin_attack() -> void:
 	_enter(Mode.SPIN_ATTACK, "spin_attack")
 	fx.play()
 
+
+## Dives onto its belly (from skating or waddling): a burst forward, facing the way it goes.
+func _dive() -> void:
+	backward = false
+	if vel.length() > 0.3:
+		fwd = vel.normalized()
+	vel += fwd * belly_burst
+	_enter(Mode.BELLY_DIVE, "belly_dive")
+	trick.emit("belly", true)
+
+
+## On its belly: hardly slowing on ice, a little more on snow; the stick turns it slowly; it faces
+## the way it slides and leans into the turn.
+func _belly_step(delta: float, want: Vector3, mag: float) -> void:
+	var drag := belly_drag_snow if walking else belly_drag_ice
+	if mode == Mode.BELLY_UP:
+		drag = 1.5
+	vel = vel.move_toward(Vector3.ZERO, drag * delta)
+	var turn := 0.0
+	if mag > 0.15 and vel.length() > 0.2 and mode != Mode.BELLY_UP:
+		var trav := vel.normalized()
+		var a := atan2(trav.cross(want).dot(up), trav.dot(want))
+		turn = clampf(a, -1.0, 1.0) * mag * belly_turn * delta
+		vel = vel.rotated(up, turn)
+	if vel.length() > 0.3:
+		fwd = fwd.slerp(vel.normalized(), 1.0 - exp(-6.0 * delta)).normalized()
+	_belly_lean = lerpf(_belly_lean, clampf(turn / maxf(delta, 0.001) / belly_turn, -1.0, 1.0), 1.0 - exp(-5.0 * delta))
+	steer = _belly_lean                # (sent online: puppets lean the same)
+
+
+## Sits on seat `s` of sled `i` (Sleds.try_board): the Blender clip `sled_sit`, lifted onto the deck.
+func board(i: int, s: int) -> void:
+	sled = i
+	seat = s
+	mode = Mode.SLED
+	_mode_time = 0.0
+	backward = false
+	height = 0.0
+	rise = 0.0
+	chain = 0
+	ride_lift = SEAT_LIFT
+	sled_angle = 0.0
+	_sled_spin = 0.0
+	_set_state("sled")
+
+
+## Off the sled with a hop to the side (it keeps the sled's speed).
+func leave_sled() -> void:
+	var side := fwd.cross(up).normalized() * (1.0 if seat % 2 == 0 else -1.0)
+	sled = -1
+	seat = -1
+	ride_lift = 0.0
+	sled_angle = 0.0
+	_spin_vis = 0.0
+	_jump = "hop"
+	off_sled = 0.8
+	rise = hop_rise
+	height = SEAT_LIFT
+	vel += side * 1.6
+	_enter(Mode.AIR, "hop_air")
+
+
+## On a sled. The driver (seat 0) moves it: the stick pushes along and steers, jump hops it,
+## spin spins it round once, belly bails out. A passenger is put on its seat by Sleds after
+## this; jump or belly bails out.
+func _sled_drive(delta: float, want: Vector3, pressed: Dictionary) -> void:
+	_mode_time += delta
+	if puppet:
+		return
+	var bail: bool = pressed.get("belly", false) or (seat > 0 and pressed.get("jump", false))
+	if bail and _mode_time > 0.3:
+		leave_sled()
+		return
+	if seat == 0:
+		var mag := minf(want.length(), 1.0)
+		if pressed.get("jump", false) and height <= 0.0:
+			rise = sled_hop
+			height = 0.01
+			trick.emit("sled_hop", true)
+		if pressed.get("spin", false) and _sled_spin <= 0.0:
+			_sled_spin = 0.7
+			trick.emit("sled_spin", true)
+		if _sled_spin > 0.0:
+			_sled_spin = maxf(_sled_spin - delta, 0.0)
+			sled_angle = TAU * smoothstep(0.0, 1.0, 1.0 - _sled_spin / 0.7)
+			if _sled_spin <= 0.0:
+				sled_angle = 0.0
+		var spd := vel.length()
+		var drag := sled_drag_snow if walking else sled_drag_ice
+		vel = vel.move_toward(Vector3.ZERO, drag * delta)
+		if mag > 0.15:
+			var a := atan2(fwd.cross(want).dot(up), fwd.dot(want))
+			var turn := clampf(a, -1.0, 1.0) * mag * sled_turn * delta
+			fwd = fwd.rotated(up, turn).normalized()
+			if height <= 0.0:
+				var push := maxf(fwd.dot(want.normalized()), 0.0) * mag
+				if spd < sled_speed:
+					vel += fwd * push * sled_push * delta
+		# the runners grip: its speed swings round to where it points
+		if height <= 0.0 and vel.length() > 0.05:
+			vel = vel.slerp(fwd * vel.length(), 1.0 - exp(-4.0 * delta)) if vel.dot(fwd) > -0.5 else vel
+		_move(delta)
+		_bump_obstacles()
+		if mode != Mode.SLED:
+			sled = -1                      # knocked off (a tree at speed)
+			seat = -1
+			ride_lift = 0.0
+			sled_angle = 0.0
+		_spin_vis = sled_angle
+		_apply_transform(delta)
+		# a wide line in the ice under the sled
+		var mark_to := scratch
+		if body > 0 and body < Worlds.trails.size() and Worlds.trails[body] != null:
+			mark_to = (Worlds.trails[body] as IceTrails).mark
+		if mark_to.is_valid():
+			var on := on_ice and height <= 0.0 and mode == Mode.SLED
+			mark_to.call(scratch_id + 2, position - fwd * 0.6, 0.3 if on else 0.0, 0.42)
+	_animate(delta)
+	tree.advance(delta)
+	_cloth_step()
+
+
+## A passenger put on its seat by the sled (after its own step).
+func sit_at(at: Vector3, facing: Vector3, new_up: Vector3, v: Vector3, angle: float, on_body: int) -> void:
+	body = on_body
+	up = new_up
+	fwd = (facing - up * facing.dot(up)).normalized()
+	position = at
+	vel = v
+	_spin_vis = angle
+	_apply_transform(0.0)
+
+
+## Sliding on its belly (the combo's timer waits while it slides).
+func sliding() -> bool:
+	return mode == Mode.BELLY_DIVE or mode == Mode.BELLY
 
 ## Where the two flipper tips are in the world now (right, left): for the effects.
 func flipper_tips() -> Array:
@@ -768,6 +954,7 @@ func _start_jump(level: int) -> void:
 	# used to swing round to forward first)
 	_pivot = 0.0
 	_jump_back = backward
+	_dive_queued = false
 	if walking:
 		_jump = "hop"
 		chain = 0
@@ -864,6 +1051,9 @@ func _animate(delta: float) -> void:
 	# waddling: idle, walk and run by speed, played so the standing foot keeps pace with the ground
 	tree.set("parameters/w_speed/blend_position", spd)
 	tree.set("parameters/w_rate/scale", waddle_rate(spd))
+	if puppet and (mode == Mode.BELLY or mode == Mode.BELLY_DIVE):
+		_belly_lean = steer
+	tree.set("parameters/b_turn/blend_position", _belly_lean)
 	var roll_goal := deg_to_rad(extra_lean) * pull if mode == Mode.SKATE and not walking else 0.0
 	if backward:
 		roll_goal = -roll_goal      # its travel's left is its own right
@@ -925,11 +1115,29 @@ func _move(delta: float) -> void:
 			height = 0.0
 			rise = 0.0
 			if mode == Mode.AIR:
-				_enter(Mode.LAND, _jump + "_land")
-				_landing_spray()
-				if _jump != "hop":
-					fx.jump("land", chain + 1)
-					trick.emit(_jump, vel.length() > 1.5)    # clean: it lands still gliding
+				if sleds != null and sleds.try_board(self):
+					_dive_queued = false
+				elif _dive_queued:
+					# dived in the air: lands straight onto its belly, still sliding
+					_dive_queued = false
+					mode = Mode.BELLY
+					_mode_time = 0.0
+					_set_state("belly")
+					backward = false
+					if vel.length() > 0.3:
+						fwd = vel.normalized()
+					_landing_spray()
+					if _jump != "hop":
+						fx.jump("land", chain + 1)
+						trick.emit(_jump, true)
+					chain = 0
+					trick.emit("belly", true)
+				else:
+					_enter(Mode.LAND, _jump + "_land")
+					_landing_spray()
+					if _jump != "hop":
+						fx.jump("land", chain + 1)
+						trick.emit(_jump, vel.length() > 1.5)    # clean: it lands still gliding
 	# along the ground, carried over the curve
 	var p := position + vel * delta
 	var new_up := (p - Worlds.centre(body)).normalized()
@@ -973,7 +1181,7 @@ func _follow_ground(delta := 0.0) -> void:
 			walking = true
 			if mode == Mode.SKATE:
 				backward = false
-	position = c + up * (r + height)
+	position = c + up * (r + height + ride_lift)
 
 
 func _bump_obstacles() -> void:
@@ -1075,11 +1283,23 @@ func _feet_step(delta: float) -> void:
 			var marks := on_ice and not walking and down
 			var strength := 1.0 if mode == Mode.STOP else (0.8 if mode == Mode.SPIN or mode == Mode.LAND else 0.6)
 			mark_to.call(scratch_id + i, at, strength if marks else 0.0)
+	# on its belly: one wide line under it (a groove in the snow), and spray off the front
+	var mark_belly := scratch
+	if body > 0 and body < Worlds.trails.size() and Worlds.trails[body] != null:
+		mark_belly = (Worlds.trails[body] as IceTrails).mark
+	var on_belly := (mode == Mode.BELLY or mode == Mode.BELLY_DIVE and _mode_time > 0.2) and on_ground
+	if mark_belly.is_valid():
+		mark_belly.call(scratch_id + 2, position + fwd * 0.15, 0.3 if on_belly else 0.0, BELLY_WIDTH)
+	if on_belly and spd > 1.0 and _stop_spray <= 0.0:
+		var side := fwd.cross(up).normalized() * (1.0 if randf() < 0.5 else -1.0)
+		if walking:
+			_burst(position + fwd * 0.45, fwd * 0.6 + side * 0.5 + up * 0.7, 8, 1.0 + spd * 0.3, 50.0)
+		else:
+			_burst(position + fwd * 0.4, side * 0.7 + up * 0.35 + fwd * 0.2, 5, 0.8 + spd * 0.2, 25.0)
 	if _stop_spray <= 0.0:
 		_stop_spray = 0.07
 
 
-## Both feet land: a ring of shavings (on snow, a puff).
 ## Gravity for a rise speed: the arc's quick rise, its hang at the top and its quicker fall.
 func _gravity(r: float) -> float:
 	if r > hang_speed:
@@ -1133,6 +1353,7 @@ func _air_clip_rate() -> float:
 	var left_air := maxf(_airtime(rise, height) - 1.0 / 240.0, 0.02)
 	return clampf(left_clip / left_air, 0.25, 3.0)
 
+## Both feet land: a ring of shavings (on snow, a puff).
 func _landing_spray() -> void:
 	for i in _feet.size():
 		var at: Vector3 = _foot(i)[0]
@@ -1176,6 +1397,8 @@ static func _flakes() -> QuadMesh:
 const LAUNCH_PULL := 0.3           # seconds being drawn into the star's middle
 const LAUNCH_WIND := 0.45          # seconds winding up (spinning on the star)
 const LAUNCH_SPEED := 26.0         # metres a second along the flight, roughly
+const BELLY_WIDTH := 0.34         # the belly's line in the ice (m)
+const SEAT_LIFT := 0.14           # a sled's deck over the ground (m)
 
 
 ## Into a launch star at `pad`: drawn in, a wind-up, then a flight along a smooth arc to `to` on
@@ -1305,7 +1528,7 @@ const NET_BYTES := 26
 ## How far behind the newest state a puppet is drawn (seconds), so there are two to go between.
 const NET_DELAY := 0.12
 ## Every looping and one-shot state, by number in the packets.
-static var NET_CLIPS: Array = ["fwd", "back", "walk"] + SkaterAnim.SHOTS
+static var NET_CLIPS: Array = ["fwd", "back", "walk"] + SkaterAnim.SHOTS + SkaterAnim.LATE
 
 ## Another player's penguin (or a CPU one another game runs): moved by the states that come in.
 var puppet := false
@@ -1327,6 +1550,8 @@ func net_state(id: int) -> PackedByteArray:
 	b.encode_s16(22, clampi(roundi(height * 1000.0), -32767, 32767))
 	b.encode_s8(24, clampi(roundi(steer * 127.0), -127, 127))
 	b[25] = clampi(roundi(stride * 255.0), 0, 255)
+	if mode == Mode.SLED and sled >= 0:
+		b[25] = 128 + sled * 4 + seat   # (a rider sends its sled and seat where the stride was)
 	return b
 
 
@@ -1393,6 +1618,14 @@ func puppet_step(delta: float, time: float) -> void:
 	body = clampi(flags >> 3, 0, Worlds.BODIES.size() - 1)
 	steer = lerpf(a[8], b[8], k)
 	stride = lerpf(a[9], b[9], k)
+	if mode == Mode.SLED:
+		var code := roundi((s[9] as float) * 255.0) - 128
+		sled = code >> 2 if code >= 0 else -1
+		seat = code & 3 if code >= 0 else -1
+		stride = 0.0
+	else:
+		sled = -1
+		seat = -1
 	var clip: int = s[6]
 	if clip < NET_CLIPS.size():
 		_set_state(NET_CLIPS[clip])
@@ -1412,5 +1645,6 @@ func puppet_step(delta: float, time: float) -> void:
 	tree.advance(delta * (turn_rate if clip < NET_CLIPS.size() and NET_CLIPS[clip].begins_with("turn_") else 1.0))
 	tree.get_root_motion_rotation()              # (its turns come in with the states)
 	_apply_transform(delta)
-	_feet_step(delta)
+	if mode != Mode.SLED:
+		_feet_step(delta)
 	_cloth_step()

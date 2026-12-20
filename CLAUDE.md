@@ -338,6 +338,53 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Checked by `tests/galaxy_look.gd` (launch: drawn in, flight, landing on another body; gates: lit in order;
   rings: popped by a timed jump; sky: a planetoid seen from home), `tools/arena_net_test.sh` (10 PASS).
 
+### Decision: combos and the best-combo leaderboard (the coordinator's batch 4 brief, 2026-12-19; Claude's how)
+- What (`Combo`, skate-game style): every trick adds its points (`Combo.POINTS`: axel 100, double 300, triple 700,
+  +40 for a clean landing, spin attack 80, crystal 60, gate 50, ring 90, a whole slalom 400, launch 250, belly
+  slide 60, sled hop 70, sled spin 150, a judge's card 30, each second skating backward 25) and refills a 2.6 s
+  timer. The timer waits in the air, a launch and a belly slide. A repeat adds less each time (full, a half, a
+  third...). The multiplier is the number of different tricks in the combo. When the timer runs out it banks
+  (points x multiplier, capped at 2,000,000); a fall loses it. Only the player's own tricks count.
+- Readout: drawn like the buttons (deep blue disc, ice-white rim, no words): the number counting up, the timer as
+  a bright arc round the rim draining, the multiplier in a small lit disc on the rim, the best combo (a gold star
+  and its number) top right, a banked total floating up (gold with a star when it is a new best).
+- Best combo: `user://best_combo.cfg`. Leaderboard: a banked combo better than any sent this visit is posted
+  (`PLAYER_DIED`, the arcade's usual message); the site keeps each player's best. Site (scareathon-v3): the cart's
+  `hasLeaderboard` and listener, a score policy (`Waddle Waltz`: integers 0..2,000,000, tickets from 300, full at
+  8000, Claude's guesses), a dated migration for the games row, and a validation test.
+- Best practice: Tony Hawk-style combos (a base sum times a multiplier that grows with variety, a balance timer
+  or meter, repeats worth less) are the usual way to score trick games; a server-side range check is the cheap
+  guard against bogus scores from a page anyone can script.
+
+### Decision: belly slide (the coordinator's batch 4 brief; Claude's how)
+- Belly button (a down arrow on screen, C / Ctrl, pad right shoulder): from skating or waddling it dives
+  (Blender clip `belly_dive`, +2.2 m/s), then slides on its belly (`belly`, leaning `belly_l` / `belly_r` by a
+  blend space as it turns), friction 0.22 m/s^2 on ice, 0.8 on snow (tobogganing), steered slowly. Press it again
+  or jump to pop up (`belly_up`); it gets up by itself under 0.35 m/s. Pressed in the air, it lands straight into a
+  slide. It counts as a trick and keeps the combo; the scarf's cloth still runs.
+- The clips lie it flat with its head up and flippers swept back; the lift that puts each kind's belly on the ice
+  is measured per kind in the build (the lowest body vertex in the pose: 0.14-0.23 m).
+- Marks: a wide line in the ice trails (0.34 m) under it, fainter than a dug-in stop; on snow the snow shader reads
+  the same trails map round home (`grooves`), so a groove shows in the snow, and spray flies off its front.
+- CPU penguins dive now and then and get up after 1.5-4 s; online the lean rides in `steer`.
+
+### Decision: sleds (the coordinator's batch 4 brief; Claude's how)
+- What: five big wooden toboggans (`tools/build_props.py` -> `models/props/sled.glb`: seven slats in two woods,
+  the curl, red bars and posts, rope rails; 2.3 m, three seats one behind another) at fixed spots (three on home,
+  one each on the rink and the ridges). Jump right by one (or land on it) to sit on the nearest free seat; the
+  first on takes the front and drives. Riding is `Skater.Mode.SLED` with the Blender clip `sled_sit`, lifted
+  0.14 m onto the deck. The driver: stick pushes along (3 m/s^2, up to 9) and steers (the runners grip: its speed
+  swings round to where it points), jump hops the sled (a trick), spin spins it round once (a trick), belly bails
+  out. Passengers: jump or belly bails out (a hop off to the side; no climbing straight back on for 0.8 s). With
+  no driver the front passenger of this game moves up. An empty sled waits 5 s, then drifts back to its spot.
+- How: the driver is an ordinary penguin moved by its own sled rules (so its ground following, curve carrying,
+  trees and the network all work as for skating), and the sled is placed under it each step (`Sleds.step`, after
+  every penguin's). Online each game owns its own penguins, so a sled goes wherever its driver is, in every game;
+  a rider sends its sled and seat in the byte the stride used (`net_state`). Not checked online yet: two players
+  jumping on the same free sled in the same instant could both think they drive.
+- Alternatives: a physics body for the sled (a RigidBody would need gravity to a planetoid's centre and would
+  fight the penguins' own movement), a separate network message for sled state (a protocol change on the server).
+
 ### Decision: the ice (Claude's pick)
 - What: the ice is a thin transparent shell (`ice_surface` in pond.glb) over real models of the bed and the frozen
   things. One shader (`shaders/ice.gdshader`) draws the shell: tint, transparency that rises at glancing angles,

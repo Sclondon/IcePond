@@ -406,8 +406,115 @@ def course():
     return objs
 
 
+# --- the big sled ---------------------------------------------------------------------------------
+
+GLB_SLED = os.path.join(ROOT, "models", "props", "sled.glb")
+SLED_LEN = 2.3                       # back to the front of the curl's foot (m)
+SLED_W = 0.66
+WOOD = ((0.74, 0.50, 0.28, 1), (0.62, 0.39, 0.21, 1))
+RED = (0.80, 0.16, 0.14, 1)
+ROPE = (0.93, 0.86, 0.70, 1)
+
+
+def sled_profile():
+    """The deck's middle line, side view (y forward, z up): flat 0.12 m over the ground from the
+    back, then the toboggan's curl at the front rising 0.55 m and hooking back."""
+    pts = []
+    flat_end = SLED_LEN * 0.5 - 0.25
+    for i in range(9):
+        pts.append((-SLED_LEN * 0.5 + (flat_end + SLED_LEN * 0.5) * i / 8, 0.12))
+    R = 0.26
+    cy, cz = flat_end, 0.12 + R
+    for i in range(1, 13):
+        a = -math.pi / 2 + i * (math.pi * 1.15) / 12     # round past the top, hooking back
+        pts.append((cy + R * math.cos(a), cz + R * math.sin(a)))
+    return pts
+
+
+def sled():
+    """A long wooden toboggan for three penguins sat one behind another (the game's seats at y
+    0.55, -0.1, -0.75): a deck of seven slats (two woods), 4 cm thick, with the curl at the front,
+    red cross bars under it, and a rope rail along each side on red posts. Faces +Y (Godot -Z),
+    origin on the ground under the deck's middle."""
+    def build(bm, col, uv):
+        prof = sled_profile()
+        n_w = 7
+        t = 0.04
+        rows = []          # per profile point: top verts across, bottom verts across
+        for i, (y, z) in enumerate(prof):
+            a = prof[max(i - 1, 0)]
+            b = prof[min(i + 1, len(prof) - 1)]
+            ty, tz = b[0] - a[0], b[1] - a[1]
+            ln = math.hypot(ty, tz)
+            ny, nz = -tz / ln, ty / ln               # the deck's up, side view
+            top = []
+            bot = []
+            for k in range(n_w + 1):
+                x = -SLED_W * 0.5 + SLED_W * k / n_w
+                top.append(bm.verts.new((x, y + ny * t * 0.5, z + nz * t * 0.5)))
+                bot.append(bm.verts.new((x, y - ny * t * 0.5, z - nz * t * 0.5)))
+            rows.append((top, bot))
+
+        def paint(f, c):
+            for loop in f.loops:
+                loop[col] = c
+        for i in range(len(rows) - 1):
+            (t0, b0), (t1, b1) = rows[i], rows[i + 1]
+            for k in range(n_w):
+                c = WOOD[k % 2]
+                paint(bm.faces.new([t0[k], t0[k + 1], t1[k + 1], t1[k]]), c)
+                paint(bm.faces.new([b0[k], b1[k], b1[k + 1], b0[k + 1]]), c)
+            paint(bm.faces.new([t0[0], t1[0], b1[0], b0[0]]), WOOD[1])
+            paint(bm.faces.new([t0[n_w], b0[n_w], b1[n_w], t1[n_w]]), WOOD[1])
+        for (top, bot), rev in ((rows[0], False), (rows[-1], True)):
+            for k in range(n_w):
+                q = [top[k], bot[k], bot[k + 1], top[k + 1]]
+                paint(bm.faces.new(q[::-1] if rev else q), WOOD[1])
+
+        def box(c0, c1, c):
+            (x0, y0, z0), (x1, y1, z1) = c0, c1
+            v = [bm.verts.new(p) for p in ((x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+                                           (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1))]
+            for q in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+                paint(bm.faces.new([v[j] for j in q]), c)
+        # cross bars under the deck
+        for y in (-0.95, -0.35, 0.25, 0.75):
+            box((-SLED_W * 0.5 - 0.02, y - 0.04, 0.03), (SLED_W * 0.5 + 0.02, y + 0.04, 0.10 - 0.002), RED)
+        # posts and the rope rail on each side
+        for s in (-1, 1):
+            x = s * (SLED_W * 0.5 - 0.03)
+            ys = (-1.05, -0.45, 0.15, 0.7)
+            for y in ys:
+                box((x - 0.018, y - 0.018, 0.14), (x + 0.018, y + 0.018, 0.27), RED)
+            sides = 6
+            r = 0.016
+            ring = []
+            for y in (ys[0], ys[-1] + 0.1):
+                ring.append([bm.verts.new((x + r * math.cos(2 * math.pi * k / sides), y, 0.27 + r * math.sin(2 * math.pi * k / sides))) for k in range(sides)])
+            for k in range(sides):
+                k2 = (k + 1) % sides
+                paint(bm.faces.new([ring[0][k], ring[0][k2], ring[1][k2], ring[1][k]]), ROPE)
+            paint(bm.faces.new(ring[0][::-1]), ROPE)
+            paint(bm.faces.new(ring[1]), ROPE)
+    ob = vcol_mesh("sled", build)
+    for p in ob.data.polygons:
+        p.use_smooth = False
+    m = bpy.data.materials.new("sled")
+    m.use_nodes = True
+    bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    vc = m.node_tree.nodes.new("ShaderNodeVertexColor")
+    vc.layer_name = "Col"
+    m.node_tree.links.new(vc.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.8
+    ob.data.materials.append(m)
+    return ob
+
+
 def main():
     clear()
+    sl = sled()
+    export([sl], GLB_SLED)
+    sl.location.x = -4.0
     numbers_texture()
     mat = crystal_material()
     crystals = [cluster("crystal_a", 3, 7, 1.0), cluster("crystal_b", 11, 5, 0.7), cluster("crystal_c", 29, 9, 1.15)]

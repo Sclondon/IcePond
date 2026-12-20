@@ -16,11 +16,13 @@ class_name SkaterAnim
 ## an axel now, chained single, double, triple (the user's call).
 
 const LOOPS := ["idle", "glide", "stride", "stride_fast", "tuck", "tuck_l", "tuck_r", "carve_l", "carve_r", "back_glide", "back_stride",
-	"back_carve_l", "back_carve_r", "spin", "snow_idle", "waddle", "waddle_run", "hop_air"]
+	"back_carve_l", "back_carve_r", "spin", "snow_idle", "waddle", "waddle_run", "hop_air", "belly", "belly_l", "belly_r", "sled_sit"]
 const SHOTS := ["turn_fb", "turn_bf", "stop", "stop_back",
 	"axel_takeoff", "axel_air", "axel_land", "axel2_takeoff", "axel2_air", "axel2_land",
 	"axel3_takeoff", "axel3_air", "axel3_land", "hop_takeoff", "hop_air", "hop_land",
-	"spin_in", "spin", "spin_out", "fall", "get_up", "spin_attack", "card_show"]
+	"spin_in", "spin", "spin_out", "fall", "get_up", "spin_attack", "card_show", "belly_dive", "belly_up"]
+## Looping states after the one-shots: the belly slide (leaning by `b_turn`) and riding a sled.
+const LATE := ["belly", "sled"]
 ## Each waddle clip's own walking speed (m/s): how fast its standing foot slides back under the
 ## body (printed by tools/build_skater.py as WADDLE SPEEDS). The blend space is by the clip
 ## speeds scaled to where the game walks and runs; w_rate plays it at real speed / clip speed.
@@ -96,11 +98,21 @@ static func build(model: Node3D) -> AnimationTree:
 	bt.add_node("w_speed", w_speed)
 	bt.add_node("w_rate", AnimationNodeTimeScale.new())
 	bt.connect_node("w_rate", 0, "w_speed")
+	# on its belly: leaning into a turn
+	var belly := AnimationNodeBlendSpace1D.new()
+	belly.min_space = -1.0
+	belly.max_space = 1.0
+	belly.sync = true
+	for p in [["belly_r", -1.0], ["belly", 0.0], ["belly_l", 1.0]]:
+		belly.add_blend_point(_clip(p[0]), p[1], -1, p[0])
+	bt.add_node("b_turn", belly)
+	bt.add_node("sled_sit", _clip("sled_sit"))
 	# every state
 	var state := AnimationNodeTransition.new()
 	state.xfade_time = XFADE
 	var names: Array[String] = ["fwd", "back", "walk"]
 	names.append_array(SHOTS)
+	names.append_array(LATE)
 	state.input_count = names.size()
 	for i in names.size():
 		state.set_input_name(i, names[i])
@@ -113,6 +125,8 @@ static func build(model: Node3D) -> AnimationTree:
 		var n: String = "s_" + SHOTS[i]
 		bt.add_node(n, _clip(SHOTS[i]))
 		bt.connect_node("state", i + 3, n)
+	bt.connect_node("state", SHOTS.size() + 3, "b_turn")
+	bt.connect_node("state", SHOTS.size() + 4, "sled_sit")
 	bt.connect_node("output", 0, "state")
 
 	var tree := AnimationTree.new()

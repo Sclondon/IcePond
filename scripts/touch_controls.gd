@@ -2,7 +2,7 @@ class_name TouchControls
 extends Control
 ## Every control on screen: a thumb stick (left half, wherever the thumb lands) and three round
 ## buttons on the right, each drawn as a symbol: jump (an up arrow), spin
-## (a spiral: tap to turn round, hold to spin) and stop (an X). They
+## (a spiral: tap for the spin attack, hold to stop and spin), stop (an X) and belly slide (a down arrow). They
 ## press the same input actions as the keys and the gamepad. The mouse works them too.
 
 ## The stick, -1..1 (y down is back), for whoever reads it.
@@ -12,6 +12,7 @@ const BUTTONS := [
 	{"action": "jump", "icon": "jump", "big": true},
 	{"action": "spin", "icon": "spin", "big": false},
 	{"action": "stop", "icon": "stop", "big": false},
+	{"action": "belly", "icon": "belly", "big": false},
 ]
 const ICE := Color(0.86, 0.95, 1.0)
 const DEEP := Color(0.06, 0.10, 0.22, 0.55)
@@ -48,6 +49,7 @@ func _button_spots() -> Array:
 		[jump, big],
 		[jump + Vector2(-big - small - 22.0 * u, 34.0 * u), small],
 		[jump + Vector2(-big * 0.35, -big - small - 26.0 * u), small],
+		[jump + Vector2(-big - small - 6.0 * u, -big - small * 0.35), small],
 	]
 
 
@@ -140,6 +142,9 @@ func _icon(kind: String, c: Vector2, s: float, w: float) -> void:
 				sp.append(c + Vector2(cos(t), sin(t)) * rr * s)
 			draw_polyline(sp, ICE, w, true)
 			_arrow_head(sp[39], sp[39] - sp[37], w * 2.0)
+		"belly":    # a plain down arrow
+			draw_line(c + Vector2(0, -0.85) * s, c + Vector2(0, 0.45) * s, ICE, w, true)
+			_arrow_head(c + Vector2(0, 0.45) * s, Vector2(0, 1), w * 3.2)
 		"stop":    # a plain X
 			draw_line(c + Vector2(-0.7, -0.7) * s, c + Vector2(0.7, 0.7) * s, ICE, w, true)
 			draw_line(c + Vector2(0.7, -0.7) * s, c + Vector2(-0.7, 0.7) * s, ICE, w, true)

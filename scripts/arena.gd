@@ -73,7 +73,7 @@ func _new_skater(look: Dictionary, is_puppet: bool) -> Skater:
 	s.puppet = is_puppet
 	s.obstacles = obstacles
 	s.scratch = trails.mark
-	s.scratch_id = 2 * _scratch_next
+	s.scratch_id = 3 * _scratch_next      # two feet and the belly
 	s.cloth_number = _scratch_next + 1
 	_scratch_next += 1
 	world.add_child(s)
@@ -214,6 +214,8 @@ func _separate() -> void:
 			var b: Skater = skaters[j]
 			if a.puppet and b.puppet:
 				continue
+			if a.mode == Skater.Mode.SLED or b.mode == Skater.Mode.SLED:
+				continue                 # (riders sit close on their sled)
 			var d := a.position - b.position
 			var dist := d.length()
 			if dist > 0.8 or dist < 0.0001:

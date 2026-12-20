@@ -56,7 +56,7 @@ func _ready() -> void:
 
 
 ## A foot at a world point on the ice (strength 0 lifts it: the line breaks there).
-func mark(foot: int, at: Vector3, strength: float) -> void:
+func mark(foot: int, at: Vector3, strength: float, width_m := -1.0) -> void:
 	if strength <= 0.0:
 		_last.erase(foot)
 		return
@@ -72,7 +72,8 @@ func mark(foot: int, at: Vector3, strength: float) -> void:
 	_last[foot] = p
 	if d > 30.0 * size_px / SIZE:
 		return                       # across a fold of the map, or a jump: start afresh
-	var w := maxf(MIN_PX, (WIDTH_M + WIDTH_DIG_M * strength) * Planet.px_per_m(at - centre, size_px) * Planet.R_ICE / radius)
+	var metres := width_m if width_m > 0.0 else WIDTH_M + WIDTH_DIG_M * strength
+	var w := maxf(MIN_PX, metres * Planet.px_per_m(at - centre, size_px) * Planet.R_ICE / radius)
 	_segments.append([from, p, strength, w])
 
 
