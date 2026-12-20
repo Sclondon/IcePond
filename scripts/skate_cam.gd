@@ -4,10 +4,13 @@ extends Camera3D
 ## under the skater (eased, so going over the curve rolls the view smoothly, as in a Mario
 ## Galaxy planet), looking a little ahead and down so the curve of the world shows.
 
-@export var distance := 6.0
-@export var lift := 3.3
+## How far behind the skater it sits and how high above it (metres). With aim_up these set how
+## steeply it looks down: about 30 degrees now (was 25 at 6.0 / 3.3 / 0.5, pulled back and
+## tipped down on the user's ask, 2026-12-19).
+@export var distance := 6.8
+@export var lift := 4.3
 ## Where it looks: this far above the skater and this far ahead of it (metres).
-@export var aim_up := 0.5
+@export var aim_up := 0.3
 @export var aim_ahead := 0.0
 ## How quickly it swings round behind, and how quickly its up follows (per second).
 @export var follow := 1.8

@@ -11,6 +11,7 @@ const SNOW := preload("res://shaders/snow.gdshader")
 const SKY := preload("res://shaders/space_sky.gdshader")
 const NOISE := preload("res://textures/ice/noise.png")
 const MARKS := preload("res://textures/ice/ice_marks.png")
+const FOG := preload("res://textures/ice/ice_fog.png")
 
 ## Where the trees stand, (position, the ground's up there): from tools/build_pond.py.
 const TREES := [
@@ -31,15 +32,16 @@ const TREES := [
 	[Vector3(4.03, -21.56, -4.17), Vector3(0.179, -0.973, -0.145)],
 	[Vector3(19.29, -10.25, -4.76), Vector3(0.842, -0.474, -0.256)],
 ]
-const SCRATCH_SIZE := 512
 
 var skater: Skater
 var cam: SkateCam
 var ice_material: ShaderMaterial
-var _scratch_img: Image
-var _scratch_tex: ImageTexture
-var _scratch_dirty := false
-var _scratch_last: Array = [null, null]
+## The feet's trails in the ice, read by the ice shader.
+var trails: IceTrails
+## The CPU penguins' heads, and every skater on the planet (the player first).
+var bots: Array[SkaterBot] = []
+var skaters: Array = []
+const BOT_COUNT := 6
 var _frame := 0
 var _snow: CPUParticles3D
 var _snow_follow: Node3D
@@ -58,7 +60,9 @@ func _ready() -> void:
 	skater.name = "Skater"
 	add_child(skater)
 	skater.place(Vector3(0.1, 1.0, 0.25).normalized() * Planet.R_ICE, Vector3(0, 0, -1))
-	skater.scratch = _scratch
+	skater.scratch = trails.mark
+	skaters.append(skater)
+	_bots(int(_args.get("bots", str(BOT_COUNT))))
 	cam = SkateCam.new()
 	cam.skater = skater
 	cam.process_physics_priority = 10
@@ -113,13 +117,14 @@ func _planet() -> void:
 	snow.shader = SNOW
 	snow.set_shader_parameter(&"noise_tex", NOISE)
 	snow.set_shader_parameter(&"noise_scale", 0.09)
-	_scratch_img = Image.create(SCRATCH_SIZE, SCRATCH_SIZE, false, Image.FORMAT_L8)
-	_scratch_tex = ImageTexture.create_from_image(_scratch_img)
+	trails = IceTrails.new()
+	add_child(trails)
 	ice_material = ShaderMaterial.new()
 	ice_material.shader = ICE
 	ice_material.set_shader_parameter(&"marks", MARKS)
+	ice_material.set_shader_parameter(&"fog_map", FOG)
 	ice_material.set_shader_parameter(&"noise_tex", NOISE)
-	ice_material.set_shader_parameter(&"scratches", _scratch_tex)
+	ice_material.set_shader_parameter(&"scratches", trails.get_texture())
 	for n in ["ground", "snowbanks", "ice_surface"]:
 		var mi := _mesh(pond, n)
 		if mi == null:
@@ -205,9 +210,54 @@ func _falling_snow() -> void:
 	_snow_follow.add_child(_snow)
 
 
+## CPU penguins spread round the pond, each its own clothes.
+func _bots(count: int) -> void:
+	for i in count:
+		var b := Skater.new()
+		b.name = "Bot%d" % i
+		add_child(b)
+		var phi := TAU * (i + 0.5) / count
+		var theta := Planet.pond_angle(phi) * 0.55
+		var at := Vector3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) * Planet.R_ICE
+		b.place(at, Vector3(-sin(phi), 0, cos(phi)))
+		b.scratch = trails.mark
+		b.scratch_id = 2 * (i + 1)
+		b.dress(Skater.random_look(100 + i))
+		skaters.append(b)
+		bots.append(SkaterBot.new(b, 7 + i * 13))
+	for bot in bots:
+		bot.others = skaters
+
+
+## Penguins don't pass through each other: overlapping pairs are pushed apart and stop closing.
+func _separate() -> void:
+	for i in skaters.size():
+		for j in range(i + 1, skaters.size()):
+			var a: Skater = skaters[i]
+			var b: Skater = skaters[j]
+			var d := a.position - b.position
+			var dist := d.length()
+			if dist > 0.8 or dist < 0.0001:
+				continue
+			var n := d / dist
+			var fix := (0.8 - dist) * 0.5
+			a.position += n * fix
+			b.position -= n * fix
+			var closing := (b.vel - a.vel).dot(n)
+			if closing > 0.0:
+				a.vel += n * closing * 0.5
+				b.vel -= n * closing * 0.5
+				a.vel -= a.up * a.vel.dot(a.up)
+				b.vel -= b.up * b.vel.dot(b.up)
+
+
 func _physics_process(delta: float) -> void:
 	if skater.obstacles.is_empty():
-		skater.obstacles = skater_obstacles
+		for s in skaters:
+			s.obstacles = skater_obstacles
+	for bot in bots:
+		var plan: Array = bot.think(delta)
+		bot.skater.drive(delta, plan[0], plan[1], plan[2])
 	var s := Controls.stick()
 	var up := skater.up
 	var cf := -cam.global_basis.z
@@ -222,10 +272,8 @@ func _physics_process(delta: float) -> void:
 		pressed[a] = Input.is_action_just_pressed(a)
 		held[a] = Input.is_action_pressed(a)
 	skater.drive(delta, want, pressed, held)
+	_separate()
 	_frame += 1
-	if _scratch_dirty and _frame % 3 == 0:
-		_scratch_tex.update(_scratch_img)
-		_scratch_dirty = false
 	# snow falls round the skater, along its up
 	_snow_follow.global_transform = Transform3D(Basis(skater.right(), skater.up, -skater.fwd), skater.global_position)
 	if _args.has("shot") and _frame == int(_args.get("frames", "120")):
@@ -237,26 +285,6 @@ func _demo_want(up: Vector3) -> Vector3:
 	var dir := skater.travel().rotated(up, sin(t * 0.7) * 0.6)
 	return dir
 
-
-func _scratch(foot: int, at: Vector3, strength: float) -> void:
-	var uv := Planet.ice_uv(at) * SCRATCH_SIZE
-	var last = _scratch_last[foot]
-	_scratch_last[foot] = uv if strength > 0.0 else null
-	if strength <= 0.0 or last == null:
-		return
-	var from: Vector2 = last
-	if from.distance_to(uv) > 12.0:
-		return
-	var n := int(from.distance_to(uv) * 2.0) + 1
-	for k in n + 1:
-		var p := from.lerp(uv, float(k) / n)
-		var x := int(p.x)
-		var y := int(p.y)
-		if x < 0 or y < 0 or x >= SCRATCH_SIZE or y >= SCRATCH_SIZE:
-			continue
-		var old := _scratch_img.get_pixel(x, y).r
-		_scratch_img.set_pixel(x, y, Color(minf(1.0, maxf(old, 0.25) + 0.12 * strength), 0, 0))
-	_scratch_dirty = true
 
 
 func _save_shot(path: String) -> void:

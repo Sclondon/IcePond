@@ -51,8 +51,35 @@ func _initialize() -> void:
 	var nimg := tn.get_seamless_image(512, 512, false, false, 0.1)
 	nimg.convert(Image.FORMAT_L8)
 	nimg.save_png("res://textures/ice/noise.png")
+	_paint_fog()
 	print("ICE TEXTURES DONE")
 	quit()
+
+
+## ice_fog.png, same map: how milky the ice is (0 black-clear, see right down; 1 cloudy white).
+## Big soft patches of each, with wisps of cloud and a cloudier band near the edge.
+func _paint_fog() -> void:
+	var fs := 512
+	var big := FastNoiseLite.new()
+	big.seed = 23
+	big.frequency = 0.006
+	big.fractal_octaves = 3
+	var wisp := FastNoiseLite.new()
+	wisp.seed = 41
+	wisp.frequency = 0.022
+	wisp.fractal_octaves = 4
+	var img := Image.create(fs, fs, false, Image.FORMAT_L8)
+	for y in fs:
+		for x in fs:
+			var d := Vector2((x + 0.5) / fs, (y + 0.5) / fs) - Vector2(0.5, 0.5)
+			var theta := d.length() * 2.0
+			var edge := (_pond_angle(atan2(d.y, d.x)) - theta) * R_ICE
+			var n := big.get_noise_2d(x, y) * 0.5 + 0.5
+			var milky := smoothstep(0.42, 0.68, n)
+			milky = maxf(milky, smoothstep(0.6, 0.85, wisp.get_noise_2d(x, y) * 0.5 + 0.5) * 0.45)
+			milky = maxf(milky, clampf(1.0 - edge / 4.0, 0.0, 1.0) * 0.5)
+			img.set_pixel(x, y, Color(milky, milky, milky))
+	img.save_png("res://textures/ice/ice_fog.png")
 
 
 func _pond_angle(phi: float) -> float:

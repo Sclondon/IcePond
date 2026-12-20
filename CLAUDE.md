@@ -15,6 +15,35 @@ flat copy kept).
 
 Mario Galaxy is a FEEL reference only: no Nintendo names, art, characters or music.
 
+On the arcade as **Waddle Waltz** (2026-12-19). The user's calls since, in their words:
+- "The ice skating doesn't work at all it just starts glitching out" (bug, fixed; see below).
+- "They shouldnt be wearing skates, when you walk on snow you should waddle walk not skate. There should be
+  other cpu skater penguins, and it should be an online multiplayer io arena". Bare feet slide on ice; snow is a
+  waddle walk (snow_idle / waddle / waddle_run clips, a hop for the jump); six CPU penguins (`SkaterBot`).
+  The online arena is the next step.
+- "The jump should just be a single axel spin, you should have to time the triple jumps like mario to get a
+  triple axel". Every ice jump is an axel; jump again within `chain_early` before / `chain_late` after touching
+  down for a double, then a triple. Toe loop and salchow clips are retired (still in the model, unused).
+- "They should be wearing earmuffs beanies or scarves but no sweaters". Pieces `scarf`, `beanie`,
+  `beanie_bobble`, `earmuffs`, coloured per penguin (`Skater.look`, `random_look`); Fish & Slips' jumper,
+  goggles and cape are left out of the build.
+- "The camera should be zoomed out a little more and pointed more down": SkateCam 6.8 m back, 4.3 m up,
+  aiming 0.3 m over the penguin (about 30 degrees down; was 25).
+- "The decoration need to be properly on the trees ... Same with the fish ... The ice needs to be more blue
+  tinted or have variable fogginess ... proper trails in the ice that persist for a while ... skating particles
+  need to spawn actually when they put their feet down ... shouldn't just be a simple square emitter".
+
+## Bug: "it just starts glitching out" (fixed 2026-12-19)
+
+Cause: tree bumping flattened the gap to each tree onto the skater's ground plane and nothing else, so a tree on
+the far side of the planet, straight through it, counted as touching. Two far-side trees sit exactly opposite
+spots in the pond (one about 6 m from the start), making invisible walls there; hitting one at speed knocked the
+penguin over, and the push-out overshot (moving the skater moves where the far tree appears, twice as far), so
+it was flung back and forth a metre every frame. Fix: trees more than 3 m off the skater's ground plane are
+skipped (`_bump_obstacles`). Found with `tests/drive_log.gd` (scripted stick and buttons, per-frame position,
+up, facing, mode; flags NaNs, jumps, flips). Also seen: the small pond is left in a few seconds and the old snow
+drag (2.4 m/s^2) nearly cancelled pushes, a crawl in spurts; snow is now walking instead.
+
 ## State (2026-12-19): first shaping pass
 
 Being shaped by the user: no test lists yet (their rule). Each change: see it load, look at one picture, record.
@@ -33,7 +62,11 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   the air poses for clipping close up.
 - The camera going right round the planet (over the far pole), and in landscape and desktop sizes.
 - Touch: real fingers or sent touches in a window at 390x844 and 720x1170: stick plus a held button together.
-- Skate scratches building up on the ice over a long session (the live texture only ever brightens).
+- Trails in the ice on the web build (Compatibility on WebGL: the never-cleared SubViewport must keep its
+  contents there too) and over a long session with seven penguins.
+- The waddle and the snow/ice change seen in motion; the jump chain timing by hand (is 0.15 s / 0.22 s fair?);
+  CPU penguins over a few minutes (stuck spots, piling up at the edge).
+- Frame rate on a phone with seven penguins (each a skinned mesh, AnimationTree and 5 small emitters).
 - Frame rate on a phone (trees with ornaments and bulbs are 6-11k triangles each, 16 trees), web build and the
   shader compile count in a browser (ice, snow, sky, cel, ornaments x2, lights).
 - moves_probe.gd's stop check read 0 degrees in the first run: the stop most likely never started (too slow after
@@ -41,7 +74,6 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 
 ### Rough
 
-- The ice still reads a little grey: the brown bed shows through. Its numbers are uniforms in `shaders/ice.gdshader`.
 - Bubbles near the camera look like big white dots.
 - The fish are simple stylised shapes. The trees' bulbs don't glow much.
 - The spin's exit turn is shorter than the clip's (the fade eats its fast first frames); harmless, the facing after
@@ -77,8 +109,8 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   `tests/root_motion_probe.gd`: 180.1, 89.5, 539.6, 359.4 degrees.
 - Code adds only what reacts live: a 10 degree body roll into carves, how much it strides, the lean blend, stride
   speed.
-- Skates: a red plate, two posts and a steel blade per foot, built in the same script, weighted to the foot bone.
-  The model stands 0.775 m above the ice (blade edge).
+- No skates (the user's call, 2026-12-19): bare feet slide on the ice. The skated model is retired to
+  `models/penguin/retired/` and `blend/retired/`. The model's origin is 0.700 m above the soles.
 - Checks in the build (`--check`): flipper points inside the torso per clip (rest has 13 at the shoulder join; the
   air pose was 24, widened to 9), blades never below the ice, skates' inside-out faces 0.
 - Best practice: root motion for authored turns (Godot AnimationMixer docs), state blending with cross-fades and
@@ -99,11 +131,48 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Alternatives: screen-texture refraction (blurring needs taps in Compatibility, more cost), planar reflections (a
   second camera, too costly for phones), parallax occlusion mapping (more reads).
 
+### Decision: trails in the ice (Claude's pick, after the user's "proper trails ... that persist for a while")
+- What: `IceTrails`, a 1024x1024 2D SubViewport in the pond's own map (`Planet.ice_uv`, ~4 cm a pixel) that is
+  never cleared. Each frame it draws only the new pieces of line under every foot that is down on the ice
+  (additive), and every 0.25 s a full-screen subtract of 1/255 dims everything, so lines stay crisp, then fade
+  linearly (a normal stride line lasts ~30 s, a hockey stop longer). The ice shader reads it as `scratches`.
+  Feet are "down" from the foot bones' height in the clip playing (`Skater._feet_step`), so strides, C-cuts,
+  spin circles and landings all draw what the feet really do, for every penguin (each its own pair of ids).
+- Why: the usual cheap way to persist marks over a big surface is a render texture the surface samples (snow
+  and grass trail techniques); decal ribbons cost a draw per trail and pile up. GPU fade costs one canvas pass;
+  the old CPU image (512, never faded, re-uploaded every 3 frames) is gone.
+- Alternatives: a ping-pong decay shader (needs two targets), per-penguin trail meshes.
+
+### Decision: ice shavings (Claude's pick, after the user's "spawn actually when they put their feet down")
+- Each penguin has 5 one-shot CPUParticles3D burst emitters used in turn. A burst goes off where a foot comes
+  down (pushing stride on ice: off the side and behind; a small snow puff when waddling), every 0.07 s from
+  each foot in a hockey stop, and a ring from both feet on landing. Flakes are soft round sprites (a radial
+  GradientTexture2D), shrinking and fading, falling toward the planet. Standard material, no new shader.
+
+### Decision: walking on snow (Claude's pick of how, the user's call that snow is walking)
+- Off the ice the penguin waddles: speed straight from the stick (1.6 m/s walk, 3 m/s run), no glide; ice speed
+  dies at 7 m/s^2; it turns to face where it walks. Overlap at the edge (onto ice past 0.3 m in, onto snow
+  past 0.05 m out) so it doesn't flicker; the snow/ice change blends over 0.3 s, moves over 0.12 s. On snow the
+  jump is a hop (steerable) and spins, turn-arounds and stops are off.
+
+### Decision: CPU penguins (Claude's pick)
+- `SkaterBot` (RefCounted) is a head for an ordinary `Skater`: it returns stick and buttons each step, the same
+  as the player's. It wanders to points (mostly on the pond, 1 in 5 out on the snow), steers away from trees and
+  other penguins near where it's heading, and every few seconds does an axel (sometimes chained to a double or
+  triple by pressing on landing), a turn-around to skate backward a while, a held spin, or a stop. Penguins push
+  apart when closer than 0.8 m (`main._separate`). Six by default (`--bots=N`).
+
 ### Decision: planet, pond and props in one Blender build (Claude's pick, the pond fork)
 - `tools/build_pond.py`: the planet's ground (whole sphere, no edge), the pond basin, the ice shell, low rideable
   snowbanks, rim rocks and the frozen props, all with vertex colours. Its outline formula is the same as
   `Planet.pond_angle`. Stylised fish built new rather than GameCommon's cutthroat trout (its own shader and a
-  realistic look would clash with the cel penguin).
+  realistic look would clash with the cel penguin). Superseded 2026-12-19 by the user ("Same with the fish we
+  have assets for that"): real fish assets under the ice (`PondFish`).
+
+### Decision: the ice's colour and cloudiness (the user's call, Claude's how)
+- More blue, and patches: `textures/ice/ice_fog.png` (painted once by `tools/make_ice_textures.gd`) says how
+  milky the ice is across the pond; clear patches are a deep see-through blue, cloudy ones milky and near solid.
+  Same shader, one more texture read.
 
 ### Decision: trees (Claude's pick, the trees fork)
 - Blender-built stacked tiers of drooping scalloped bough skirts with separate closed snow caps, vertex colours,

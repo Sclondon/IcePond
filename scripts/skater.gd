@@ -7,34 +7,41 @@ extends Node3D
 ## turn from the old up to the new one (parallel transport, no look_at). Its height comes
 ## from a ray to the ground's collision mesh, so banks and bumps lift it.
 ##
-## On the blade: velocity is pulled towards the way the skates point (grip), so carving turns
-## the speed instead of scrubbing it; pushes come in pulses with the stride clip; coasting
-## loses a little; snow drags far more than ice. Turn-arounds, stops, jumps and spins play
-## Blender clips whose root turns are read back as root motion.
+## On ice (bare feet, no skates): velocity is pulled towards the way the feet point (grip), so
+## carving turns the speed instead of scrubbing it; pushes come in pulses with the stride clip;
+## coasting loses a little. Turn-arounds, stops, jumps and spins play Blender clips whose root
+## turns are read back as root motion. On snow it waddles: plain walking, no glide, and the
+## jump is a hop. Jumps on ice are axels; jump again right on landing for a double, then a
+## triple (the user's call, like Mario's triple jump).
 
 signal fell
 
 enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL, SIT, GET_UP }
 
 @export_group("Speed")
-## Top speed forward and backward on ice (m/s), and on snow.
+## Top speed forward and backward on ice (m/s).
 @export var top_forward := 9.0
 @export var top_backward := 6.0
-@export var top_snow := 4.5
 ## How hard each push of the stride drives forward (m/s^2 at its peak).
 @export var push := 5.5
 ## Losses while coasting on ice: steady (m/s^2) and with the square of speed.
 @export var coast_drag := 0.22
 @export var air_drag := 0.012
-## Steady loss on snow (m/s^2).
-@export var snow_drag := 2.4
+@export_group("Snow")
+## Waddling speed on snow at half and full stick (m/s).
+@export var walk_speed := 1.6
+@export var run_speed := 3.0
+## How fast it gets up to walking speed, and how fast speed from the ice dies on snow (m/s^2).
+@export var walk_accel := 8.0
+@export var snow_brake := 7.0
+## How fast it turns to face where it walks (radians a second).
+@export var walk_turn := 9.0
 @export_group("Turning")
 ## How fast it turns at full stick, slow and at top speed (radians a second): wide carves fast.
 @export var turn_slow := 2.6
 @export var turn_fast := 1.25
-## How quickly speed swings round to where the blades point (per second): ice and snow.
+## How quickly speed swings round to where the feet point on ice (per second).
 @export var grip_ice := 9.0
-@export var grip_snow := 6.0
 ## Share of speed a full carve costs each second at top speed.
 @export var carve_cost := 0.05
 ## How far the body rolls into a carve, on top of the clip's own lean (degrees).
@@ -48,8 +55,15 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var spin_max := 6.0
 ## Hitting a tree faster than this (m/s, straight at it) knocks the skater over.
 @export var fall_speed := 3.5
+## Speed of a hop on snow off the ground (m/s): 4 is about a third of a metre high.
+@export var hop_rise := 4.0
+## Seconds around touching down in which a jump press chains the next axel (before and after).
+@export var chain_early := 0.15
+@export var chain_late := 0.22
 
-const MODEL_LIFT := 0.775          # the blades' edge is this far below the model's origin
+const MODEL_LIFT := 0.700         # the feet's lowest point is this far below the model's origin
+## Axel clip sets for single, double and triple.
+const AXELS := ["axel", "axel2", "axel3"]
 const STATE_OF := {Mode.SKATE: "", Mode.TURN: "", Mode.STOP: "", Mode.TAKEOFF: "", Mode.AIR: "",
 	Mode.LAND: "", Mode.SPIN_IN: "spin_in", Mode.SPIN: "spin", Mode.SPIN_OUT: "spin_out",
 	Mode.FALL: "fall", Mode.SIT: "fall", Mode.GET_UP: "get_up"}
@@ -64,6 +78,12 @@ var mode := Mode.SKATE
 var steer := 0.0                   # -1..1, + to the left of travel
 var stride := 0.0                  # 0..1, how much it's pushing
 var on_ice := true
+## Walking on snow (waddling) rather than sliding on ice.
+var walking := false
+## 0, 1, 2: the single, double or triple axel in a chain.
+var chain := 0
+## Feet indices for scratches are this plus 0 or 1 (each skater its own pair).
+var scratch_id := 0
 ## Trees and anything else round to bump into: [{at: Vector3, radius: float}].
 var obstacles: Array = []
 ## Set by the scene: called with (blade world position, strength) for scratches on the ice.
@@ -83,8 +103,15 @@ var _moving := 0.0
 var _lean := 0.0
 var _roll := 0.0
 var _turn_goal := Vector3.ZERO
-var _spray: CPUParticles3D
+var _sprays: Array[CPUParticles3D] = []
+var _spray_next := 0
+var _stop_spray := 0.0
+var _foot_rest := 0.137            # the foot bones' height over the ice at rest (measured in _ready)
+var _down := [false, false]        # each foot on the ice now
 var _was_on_ground := true
+var _jump_buffer := 0.0            # seconds left on a jump pressed just before touching down
+var _pivot := 0.0                  # radians still to turn during a chained takeoff
+var _pond_depth := 1.0             # metres inside the pond's edge (negative outside)
 
 const BODY := preload("res://models/penguin/penguin_gentoo.png")
 const CLOTHES := preload("res://models/penguin/penguin_clothes_albedo.png")
@@ -102,26 +129,80 @@ func _ready() -> void:
 	tree = SkaterAnim.build(model)
 	_skeleton = model.get_node("penguin_rig/Skeleton3D")
 	_feet = [_skeleton.find_bone("foot_r"), _skeleton.find_bone("foot_l")]
-	_spray = _make_spray()
-	add_child(_spray)
+	for i in 5:
+		var e := _make_spray()
+		add_child(e)
+		_sprays.append(e)
+	# how high each foot bone sits over the ice in the rest pose (the soles flat on it)
+	var rest := global_transform.affine_inverse() * _skeleton.global_transform * _skeleton.get_bone_global_rest(_feet[0])
+	_foot_rest = rest.origin.y
 	_set_state("fwd")
+
+
+## Clothing pieces in the model, by mesh name. Earmuffs, beanies and scarves only: no sweaters or
+## other body clothing (the user's call, 2026-12-19).
+const PIECES := ["scarf", "beanie", "beanie_bobble", "earmuffs"]
+const PALETTE := [Color(0.88, 0.26, 0.24), Color(0.98, 0.84, 0.28), Color(0.22, 0.52, 0.86),
+	Color(0.30, 0.70, 0.42), Color(0.62, 0.36, 0.80), Color(0.96, 0.56, 0.22), Color(0.95, 0.95, 0.97),
+	Color(0.20, 0.72, 0.74), Color(0.92, 0.48, 0.66)]
+
+## What it wears: {piece name: [main colour, second colour]} for each piece it has on.
+var look := {"scarf": [PALETTE[0], PALETTE[1]], "beanie_bobble": [PALETTE[0], PALETTE[6]]}
+
+
+## A look for a CPU penguin: always at least one piece, colours from the palette.
+static func random_look(seed_value: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var out := {}
+	while out.is_empty():
+		if rng.randf() < 0.65:
+			out["scarf"] = true
+		var hat := rng.randf()
+		if hat < 0.3:
+			out["beanie"] = true
+		elif hat < 0.6:
+			out["beanie_bobble"] = true
+		if rng.randf() < (0.6 if hat >= 0.6 else 0.25):
+			out["earmuffs"] = true
+	for k in out:
+		var a: Color = PALETTE[rng.randi() % PALETTE.size()]
+		var b: Color = PALETTE[rng.randi() % PALETTE.size()]
+		out[k] = [a, b]
+	return out
+
+
+## Puts these clothes on (and takes the rest off).
+func dress(new_look: Dictionary) -> void:
+	look = new_look
+	if model:
+		_dress()
 
 
 func _dress() -> void:
 	var skel := model.get_node("penguin_rig/Skeleton3D")
 	var body_mat := _cel(BODY, false)
 	(skel.get_node("penguin") as MeshInstance3D).set_surface_override_material(0, body_mat)
-	var scarf := _cel(CLOTHES, true)
-	(skel.get_node("scarf") as MeshInstance3D).set_surface_override_material(0, scarf)
+	for piece in PIECES:
+		var mi := skel.get_node_or_null(piece) as MeshInstance3D
+		if mi == null:
+			continue
+		mi.visible = look.has(piece)
+		if mi.visible:
+			var cols: Array = look[piece]
+			var m := _cel(CLOTHES, true, cols[0], cols[1])
+			# solid colour for hats and earmuffs, a two-colour pattern for the scarf
+			m.set_shader_parameter(&"pattern_kind", 2 if piece == "scarf" else 1)
+			mi.set_surface_override_material(0, m)
 
 
-func _cel(tex: Texture2D, clothes: bool) -> ShaderMaterial:
+func _cel(tex: Texture2D, clothes: bool, main_col := Color(0.88, 0.26, 0.24), second_col := Color(0.98, 0.84, 0.28)) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = CEL
 	m.set_shader_parameter(&"albedo_tex", tex)
 	m.set_shader_parameter(&"pattern_kind", 0)
-	m.set_shader_parameter(&"primary_col", Color(0.88, 0.26, 0.24))
-	m.set_shader_parameter(&"accent_col", Color(0.98, 0.84, 0.28))
+	m.set_shader_parameter(&"primary_col", main_col)
+	m.set_shader_parameter(&"accent_col", second_col)
 	m.set_shader_parameter(&"fuzz_amount", 0.04 if clothes else 0.065)
 	m.set_shader_parameter(&"cel_mode", 1.0)
 	m.set_shader_parameter(&"shade", Color(0.50, 0.52, 0.78))
@@ -134,31 +215,31 @@ func _cel(tex: Texture2D, clothes: bool) -> ShaderMaterial:
 	return m
 
 
+## One burst emitter of ice shavings: small soft flakes and powder, thrown once, falling and fading.
 func _make_spray() -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.emitting = false
-	p.amount = 60
-	p.lifetime = 0.5
+	p.one_shot = true
+	p.explosiveness = 0.85
+	p.amount = 16
+	p.lifetime = 0.55
 	p.local_coords = false
-	p.mesh = QuadMesh.new()
-	(p.mesh as QuadMesh).size = Vector2(0.09, 0.09)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(0.92, 0.97, 1.0, 0.85)
-	m.vertex_color_use_as_albedo = true
-	p.mesh.surface_set_material(0, m)
+	p.mesh = _flakes()
 	p.direction = Vector3(0, 1, 0)
-	p.spread = 50.0
-	p.initial_velocity_min = 1.2
-	p.initial_velocity_max = 3.2
-	p.gravity = Vector3.ZERO
-	p.scale_amount_min = 0.6
-	p.scale_amount_max = 1.4
+	p.spread = 35.0
+	p.initial_velocity_min = 1.0
+	p.initial_velocity_max = 2.5
+	p.damping_min = 1.5
+	p.damping_max = 3.0
+	p.scale_amount_min = 0.35
+	p.scale_amount_max = 1.5
+	var shrink := Curve.new()
+	shrink.add_point(Vector2(0.0, 1.0))
+	shrink.add_point(Vector2(1.0, 0.35))
+	p.scale_amount_curve = shrink
 	var fade := Gradient.new()
-	fade.set_color(0, Color(1, 1, 1, 0.9))
-	fade.set_color(1, Color(1, 1, 1, 0.0))
+	fade.set_color(0, Color(0.95, 0.98, 1.0, 0.95))
+	fade.set_color(1, Color(0.85, 0.93, 1.0, 0.0))
 	p.color_ramp = fade
 	return p
 
@@ -206,10 +287,16 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	var can_steer := mode == Mode.SKATE or mode == Mode.AIR or mode == Mode.LAND
 	steer = move_toward(steer, steer_goal if can_steer else 0.0, delta * 4.0)
 
+	_jump_buffer = maxf(_jump_buffer - delta, 0.0)
+	if pressed.get("jump", false) and mode == Mode.AIR:
+		_jump_buffer = chain_early
+
 	match mode:
 		Mode.SKATE:
 			if pressed.get("jump", false):
-				_start_jump()
+				_start_jump(0)
+			elif walking:
+				pass                        # on snow: no spins, turn-arounds or stops
 			elif pressed.get("spin", false):
 				_enter(Mode.SPIN_IN, "spin_in")
 			elif pressed.get("turn", false):
@@ -228,24 +315,37 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 		Mode.STOP:
 			if _mode_time > 0.08:
 				vel = vel.move_toward(Vector3.ZERO, stop_decel * delta)
-				if vel.length() > 0.6:
-					_spray_at(0.9)
 			if _mode_time >= _mode_len:
 				backward = false
 				_skate()
 		Mode.TAKEOFF:
+			if absf(_pivot) > 0.0:
+				# a chained axel swings round from the backward landing to take off forward
+				var share := minf(delta / maxf(_mode_len - _mode_time + delta, delta), 1.0)
+				var turn := _pivot * share
+				fwd = fwd.rotated(up, turn).normalized()
+				_pivot -= turn
 			if _mode_time >= _mode_len:
-				var air_len := SkaterAnim.length(model, _jump + "_air")
-				rise = Planet.GRAVITY * air_len * 0.5
+				if _jump == "hop":
+					rise = hop_rise
+				else:
+					var air_len := SkaterAnim.length(model, _jump + "_air")
+					rise = Planet.GRAVITY * air_len * 0.5
 				height = 0.01
 				_enter(Mode.AIR, _jump + "_air")
 		Mode.AIR:
 			pass
 		Mode.LAND:
-			if _mode_time >= _mode_len:
-				backward = true
-				if spd > 0.5:
-					fwd = -vel.normalized()
+			var axel := _jump != "hop"
+			if axel and chain < AXELS.size() - 1 and (_jump_buffer > 0.0 or (pressed.get("jump", false) and _mode_time <= chain_late)):
+				_jump_buffer = 0.0
+				_start_jump(chain + 1)
+			elif _mode_time >= _mode_len:
+				chain = 0
+				if axel:
+					backward = true
+					if spd > 0.5:
+						fwd = -vel.normalized()
 				_skate()
 		Mode.SPIN_IN:
 			vel = vel.move_toward(Vector3.ZERO, 2.0 * delta)
@@ -276,9 +376,15 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				_skate()
 
 	if mode == Mode.SKATE:
-		_skate_step(delta, mag, ang)
+		if walking:
+			_walk_step(delta, want, mag)
+		else:
+			_skate_step(delta, mag, ang)
+		_set_state(_loco_state())
+	elif walking and _jump == "hop" and (mode == Mode.AIR or mode == Mode.TAKEOFF or mode == Mode.LAND):
+		_walk_step(delta, want, mag)        # a hop keeps walking pace and can be steered
 	elif mode == Mode.AIR or mode == Mode.TAKEOFF or mode == Mode.LAND or mode == Mode.TURN:
-		vel = vel.move_toward(Vector3.ZERO, (0.1 if on_ice else snow_drag * 0.5) * delta)
+		vel = vel.move_toward(Vector3.ZERO, (0.1 if not walking else snow_brake * 0.5) * delta)
 
 	_animate(delta)
 	tree.advance(delta)
@@ -286,13 +392,15 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	_move(delta)
 	_bump_obstacles()
 	_apply_transform(delta)
-	_scratch_ice()
+	_feet_step(delta)
 
 
 func _skate() -> void:
 	mode = Mode.SKATE
 	_mode_time = 0.0
-	_set_state("back" if backward else "fwd")
+	if walking:
+		backward = false
+	_set_state(_loco_state())
 
 
 func _enter(m: Mode, clip: String) -> void:
@@ -305,23 +413,56 @@ func _enter(m: Mode, clip: String) -> void:
 func _set_state(state: String) -> void:
 	if state == _clip:
 		return
+	# stepping between snow and ice blends slower than a move does
+	var slow := (state == "walk") != (_clip == "walk") and _clip in ["walk", "fwd", "back"] and state in ["walk", "fwd", "back"]
+	(tree.tree_root as AnimationNodeBlendTree).get_node("state").xfade_time = 0.3 if slow else SkaterAnim.XFADE
 	_clip = state
 	tree.set("parameters/state/transition_request", state)
 
 
-func _start_jump() -> void:
-	if not backward:
-		_jump = "axel"
-	elif absf(steer) > 0.35:
-		_jump = "salchow"
+## On snow a hop. On ice an axel: a single, or (chained off a landing) the double or triple. An axel
+## takes off forward, so going backward it swings round during the takeoff.
+func _start_jump(level: int) -> void:
+	_pivot = 0.0
+	if walking:
+		_jump = "hop"
+		chain = 0
 	else:
-		_jump = "toe_loop"
+		chain = level
+		_jump = AXELS[level]
+		if backward:
+			backward = false
+			var goal := vel.normalized() if vel.length() > 0.5 else -fwd
+			_pivot = atan2(fwd.cross(goal).dot(up), fwd.dot(goal))
 	_enter(Mode.TAKEOFF, _jump + "_takeoff")
+
+
+## The looping state for getting about: waddling on snow, skating forward or backward on ice.
+func _loco_state() -> String:
+	if walking:
+		return "walk"
+	return "back" if backward else "fwd"
+
+
+## On snow: plain walking at the stick's pace, no glide; speed brought in from the ice dies fast.
+func _walk_step(delta: float, want: Vector3, mag: float) -> void:
+	var pace := 0.0
+	if mag > 0.15:
+		pace = walk_speed * minf(mag / 0.6, 1.0) + (run_speed - walk_speed) * clampf((mag - 0.6) / 0.4, 0.0, 1.0)
+	var goal := want.normalized() * pace if mag > 0.15 else Vector3.ZERO
+	var rate := walk_accel if goal.length() >= vel.length() else snow_brake
+	vel = vel.move_toward(goal, rate * delta)
+	stride = 0.0
+	var face := vel if vel.length() > 0.25 else (want if mag > 0.15 else Vector3.ZERO)
+	if face.length() > 0.01:
+		var f := face.normalized()
+		var a := atan2(fwd.cross(f).dot(up), fwd.dot(f))
+		fwd = fwd.rotated(up, clampf(a, -walk_turn * delta, walk_turn * delta)).normalized()
 
 
 func _skate_step(delta: float, mag: float, ang: float) -> void:
 	var spd := vel.length()
-	var top := (top_backward if backward else top_forward) if on_ice else top_snow
+	var top := top_backward if backward else top_forward
 	var k := clampf(spd / top_forward, 0.0, 1.0)
 	# turn the blades, and the speed with them
 	var rate := lerpf(turn_slow, turn_fast, k) * steer
@@ -329,8 +470,7 @@ func _skate_step(delta: float, mag: float, ang: float) -> void:
 		rate = clampf(ang, -1.0, 1.0) * 3.0 * mag      # nearly still: just turn on the spot
 	fwd = fwd.rotated(up, rate * delta).normalized()
 	var trav := travel()
-	var grip := grip_ice if on_ice else grip_snow
-	vel = vel.lerp(trav * spd, 1.0 - exp(-grip * delta))
+	vel = vel.lerp(trav * spd, 1.0 - exp(-grip_ice * delta))
 	# pushing: strides when the stick is held roughly the way it's going
 	var pushing := mag > 0.3 and absf(ang) < 1.3 and spd < top
 	stride = move_toward(stride, 1.0 if pushing else 0.0, delta * (3.0 if pushing else 1.6))
@@ -342,10 +482,8 @@ func _skate_step(delta: float, mag: float, ang: float) -> void:
 	if spd < 0.2 and pushing:
 		vel = trav * 0.2
 	vel += trav * gain * delta
-	if stride > 0.3 and pulse > 0.5 and spd > 1.5:
-		_spray_at(0.15)
 	# losses
-	var loss := (coast_drag + air_drag * spd * spd) if on_ice else snow_drag
+	var loss := coast_drag + air_drag * spd * spd
 	loss += carve_cost * absf(steer) * spd * k
 	if spd > top:
 		loss += (spd - top) * 1.5
@@ -366,7 +504,10 @@ func _animate(delta: float) -> void:
 	var rate := lerpf(1.0, 1.3, clampf(spd / top_forward, 0.0, 1.0))
 	tree.set("parameters/f_rate/scale", rate)
 	tree.set("parameters/b_rate/scale", rate)
-	var roll_goal := deg_to_rad(extra_lean) * steer * clampf(spd / 5.0, 0.0, 1.0) if mode == Mode.SKATE else 0.0
+	# waddling: idle, walk and run by speed, a touch quicker as it speeds up
+	tree.set("parameters/w_speed/blend_position", spd)
+	tree.set("parameters/w_rate/scale", 0.85 + 0.35 * clampf(spd / run_speed, 0.0, 1.2))
+	var roll_goal := deg_to_rad(extra_lean) * steer * clampf(spd / 5.0, 0.0, 1.0) if mode == Mode.SKATE and not walking else 0.0
 	if backward:
 		roll_goal = -roll_goal      # its travel's left is its own right
 	_roll = lerpf(_roll, roll_goal, 1.0 - exp(-6.0 * delta))
@@ -391,7 +532,7 @@ func _move(delta: float) -> void:
 			rise = 0.0
 			if mode == Mode.AIR:
 				_enter(Mode.LAND, _jump + "_land")
-				_spray_at(1.0)
+				_landing_spray()
 	# along the ground, carried over the curve
 	var p := position + vel * delta
 	var new_up := p.normalized()
@@ -415,7 +556,18 @@ func _follow_ground() -> void:
 		var hit := space.intersect_ray(q)
 		if not hit.is_empty():
 			r = (hit["position"] as Vector3).length()
-	on_ice = Planet.inside_pond(up * r) > 0.25
+	_pond_depth = Planet.inside_pond(up * r)
+	on_ice = _pond_depth > 0.25
+	if grounded():
+		# a little overlap either side of the edge so it doesn't flicker between the two
+		if walking and _pond_depth > 0.3:
+			walking = false              # onto the ice: start sliding the way it was going
+			if vel.length() > 0.3:
+				fwd = vel.normalized()
+		elif not walking and _pond_depth < -0.05:
+			walking = true
+			if mode == Mode.SKATE:
+				backward = false
 	position = up * (r + height)
 
 
@@ -424,6 +576,10 @@ func _bump_obstacles() -> void:
 		var at: Vector3 = o["at"]
 		var rad: float = o["radius"] + 0.35
 		var d := position - at
+		# only trees standing near us: flattening onto our ground plane alone would also catch the
+		# trees on the far side of the planet, straight through it (a wall in mid-pond, shaking)
+		if absf(d.dot(up)) > 3.0:
+			continue
 		d -= up * d.dot(up)
 		var dist := d.length()
 		if dist < rad and dist > 0.0001:
@@ -445,35 +601,101 @@ func _apply_transform(_delta: float) -> void:
 	visual.transform = Transform3D(Basis(Vector3.BACK, _roll), Vector3.ZERO)
 
 
-func _spray_at(strength: float) -> void:
-	_spray.global_position = global_position + up * 0.05
-	_spray.direction = Vector3(0, 1, 0)
-	_spray.gravity = -up * 6.0
-	_spray.speed_scale = 0.6 + 0.6 * clampf(strength, 0.0, 1.0)
-	_spray.emitting = true
-	_spray_off = 0.12
+## Ice shavings: a burst of flakes from a point, thrown along dir (world) and fanned out.
+func _burst(at: Vector3, dir: Vector3, amount: int, speed: float, fan: float = 35.0) -> void:
+	var e: CPUParticles3D = _sprays[_spray_next]
+	_spray_next = (_spray_next + 1) % _sprays.size()
+	var d := dir.normalized() if dir.length() > 0.001 else up
+	var side := d.cross(up)
+	if side.length() < 0.01:
+		side = fwd.cross(up)
+	e.global_transform = Transform3D(Basis(side.normalized(), d, side.normalized().cross(d)), at + up * 0.03)
+	e.gravity = -up * 9.0
+	e.amount = amount
+	e.spread = fan
+	e.initial_velocity_min = speed * 0.5
+	e.initial_velocity_max = speed
+	e.restart()
 
 
-var _spray_off := 0.0
+## Where each foot is and how high its sole is off the ground, from the clip playing now.
+func _foot(i: int) -> Array:
+	var pose := _skeleton.global_transform * _skeleton.get_bone_global_pose(_feet[i])
+	var foot := pose.origin
+	var lift := (foot - position).dot(up) + height - _foot_rest
+	return [foot - up * (foot - position).dot(up), lift]
 
 
-func _process(delta: float) -> void:
-	if _spray_off > 0.0:
-		_spray_off -= delta
-		if _spray_off <= 0.0:
-			_spray.emitting = false
-
-
-## Each blade on the ice marks it, harder in a stop.
-func _scratch_ice() -> void:
-	if not scratch.is_valid() or not on_ice or height > 0.02:
-		return
+## Each step: feet that come down throw shavings (pushes, stops, landings) and every foot on the
+## ice draws its line in the trails, spins and C-cuts included.
+func _feet_step(delta: float) -> void:
 	var spd := vel.length()
-	if spd < 0.4:
-		return
-	var strength := 1.0 if mode == Mode.STOP else 0.45
+	var on_ground := grounded()
+	_stop_spray -= delta
 	for i in _feet.size():
-		var pose := _skeleton.global_transform * _skeleton.get_bone_global_pose(_feet[i])
-		var foot := pose.origin
-		var lift := (foot - position).dot(up) - (MODEL_LIFT - 0.563)
-		scratch.call(i, foot - up * (foot - position).dot(up), strength if lift < 0.03 else 0.0)
+		var f := _foot(i)
+		var at: Vector3 = f[0]
+		var lift: float = f[1]
+		var was_down: bool = _down[i]
+		var down := on_ground and lift < (0.02 if was_down else 0.012)
+		if not on_ground or lift > 0.045:
+			down = false
+		elif was_down:
+			down = true
+		_down[i] = down
+		var out := at - position
+		out -= up * out.dot(up)
+		if down and not was_down and on_ground:
+			if walking:
+				if spd > 0.5:
+					_burst(at, up * 0.6 + out.normalized() * 0.4, 5, 1.2, 50.0)
+			elif spd > 1.0 and mode == Mode.SKATE:
+				# the pushing foot bites in: shavings off its side and behind
+				_burst(at, out.normalized() * 0.8 - travel() * 0.5 + up * 0.5, 10 + int(stride * 10.0), 1.5 + spd * 0.25)
+		if down and mode == Mode.STOP and spd > 0.6 and _stop_spray <= 0.0:
+			_burst(at, vel.normalized() + out.normalized() * 0.4 + up * 0.45, 14, 2.0 + spd * 0.35, 25.0)
+		if scratch.is_valid():
+			var marks := on_ice and not walking and down
+			var strength := 1.0 if mode == Mode.STOP else (0.8 if mode == Mode.SPIN or mode == Mode.LAND else 0.6)
+			scratch.call(scratch_id + i, at, strength if marks else 0.0)
+	if _stop_spray <= 0.0:
+		_stop_spray = 0.07
+
+
+## Both feet land: a ring of shavings (on snow, a puff).
+func _landing_spray() -> void:
+	for i in _feet.size():
+		var at: Vector3 = _foot(i)[0]
+		if walking:
+			_burst(at, up, 8, 1.3, 70.0)
+		else:
+			_burst(at, up * 0.4 + vel.normalized() * 0.6, 22, 2.6 + vel.length() * 0.2, 80.0)
+
+
+static var _flake_mesh: QuadMesh
+
+
+static func _flakes() -> QuadMesh:
+	if _flake_mesh:
+		return _flake_mesh
+	var tex := GradientTexture2D.new()
+	tex.width = 32
+	tex.height = 32
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.45, Color(1, 1, 1, 0.75))
+	tex.gradient = g
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_texture = tex
+	m.vertex_color_use_as_albedo = true
+	_flake_mesh = QuadMesh.new()
+	_flake_mesh.size = Vector2(0.06, 0.06)
+	_flake_mesh.material = m
+	return _flake_mesh

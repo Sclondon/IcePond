@@ -5,16 +5,22 @@ class_name SkaterAnim
 ##     "fwd"  <- f_move  Blend2(idle, f_push)
 ##                         f_push  Blend2(f_lean, f_rate(stride))   f_lean BlendSpace1D(carve_l, glide, carve_r)
 ##     "back" <- b_push  Blend2(b_lean, b_rate(back_stride))       b_lean BlendSpace1D(back_carve_l, back_glide, back_carve_r)
+##     "walk" <- w_rate TimeScale(w_speed)  w_speed BlendSpace1D(snow_idle, waddle, waddle_run) by speed
 ##     one input per one-shot clip (turns, stops, jumps, spins, the fall), restarted each time.
 ##
 ## The root bone's turns come out as root motion (root_motion_track): the skater reads them
 ## and turns itself, so a turn-around or an axel's 1.5 turns end facing the right way.
+## The toe loop and salchow clips are retired (still in the model, not used): every ice jump is
+## an axel now, chained single, double, triple (the user's call).
 
 const LOOPS := ["idle", "glide", "stride", "carve_l", "carve_r", "back_glide", "back_stride",
-	"back_carve_l", "back_carve_r", "spin"]
+	"back_carve_l", "back_carve_r", "spin", "snow_idle", "waddle", "waddle_run", "hop_air"]
 const SHOTS := ["turn_fb", "turn_bf", "stop", "stop_back",
-	"axel_takeoff", "axel_air", "axel_land", "toe_loop_takeoff", "toe_loop_air", "toe_loop_land",
-	"salchow_takeoff", "salchow_air", "salchow_land", "spin_in", "spin", "spin_out", "fall", "get_up"]
+	"axel_takeoff", "axel_air", "axel_land", "axel2_takeoff", "axel2_air", "axel2_land",
+	"axel3_takeoff", "axel3_air", "axel3_land", "hop_takeoff", "hop_air", "hop_land",
+	"spin_in", "spin", "spin_out", "fall", "get_up"]
+## Speeds (m/s) at which the waddle clips play whole: still, walking, running.
+const WALK_POINTS := {"snow_idle": 0.0, "waddle": 1.6, "waddle_run": 3.0}
 ## Seconds a change of state takes to blend.
 const XFADE := 0.12
 
@@ -62,10 +68,20 @@ static func build(model: Node3D) -> AnimationTree:
 	bt.add_node("b_push", AnimationNodeBlend2.new())
 	bt.connect_node("b_push", 0, "b_lean")
 	bt.connect_node("b_push", 1, "b_rate")
+	# waddling on snow
+	var w_speed := AnimationNodeBlendSpace1D.new()
+	w_speed.min_space = 0.0
+	w_speed.max_space = 4.0
+	w_speed.sync = true
+	for clip in WALK_POINTS:
+		w_speed.add_blend_point(_clip(clip), WALK_POINTS[clip], -1, clip)
+	bt.add_node("w_speed", w_speed)
+	bt.add_node("w_rate", AnimationNodeTimeScale.new())
+	bt.connect_node("w_rate", 0, "w_speed")
 	# every state
 	var state := AnimationNodeTransition.new()
 	state.xfade_time = XFADE
-	var names: Array[String] = ["fwd", "back"]
+	var names: Array[String] = ["fwd", "back", "walk"]
 	names.append_array(SHOTS)
 	state.input_count = names.size()
 	for i in names.size():
@@ -74,10 +90,11 @@ static func build(model: Node3D) -> AnimationTree:
 	bt.add_node("state", state)
 	bt.connect_node("state", 0, "f_move")
 	bt.connect_node("state", 1, "b_push")
+	bt.connect_node("state", 2, "w_rate")
 	for i in SHOTS.size():
 		var n: String = "s_" + SHOTS[i]
 		bt.add_node(n, _clip(SHOTS[i]))
-		bt.connect_node("state", i + 2, n)
+		bt.connect_node("state", i + 3, n)
 	bt.connect_node("output", 0, "state")
 
 	var tree := AnimationTree.new()
