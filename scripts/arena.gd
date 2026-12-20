@@ -82,12 +82,21 @@ func _new_skater(look: Dictionary, is_puppet: bool) -> Skater:
 	return s
 
 
-## A spot on the pond for a CPU penguin to start.
+## A spot on the open ice round the start (3-12 m out) for a CPU penguin to begin from.
 func _spot(i: int, count: int) -> Array:
-	var phi := TAU * (i + 0.5) / maxi(count, 1) + randf_range(-0.3, 0.3)
-	var theta := Planet.pond_angle(phi) * randf_range(0.3, 0.7)
-	var at := Vector3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) * Planet.R_ICE
-	return [at, Vector3(-sin(phi), 0, cos(phi))]
+	var start := Vector3(0.1, 1.0, 0.25).normalized()
+	var east := Vector3.UP.cross(start).normalized()
+	var north := start.cross(east)
+	var at := start * Planet.R_ICE
+	var phi := 0.0
+	for _try in 40:
+		phi = TAU * (i + 0.5) / maxi(count, 1) + randf_range(-0.3, 0.3)
+		var arc := randf_range(3.0, 12.0) / Planet.R_ICE
+		var d := (start * cos(arc) + (east * cos(phi) + north * sin(phi)) * sin(arc)).normalized()
+		at = d * Planet.R_ICE
+		if Planet.inside_pond(at) > 1.5:
+			break
+	return [at, -east * sin(phi) + north * cos(phi)]
 
 
 func _add_bot(id: int, look: Dictionary, at: Vector3, facing: Vector3) -> void:

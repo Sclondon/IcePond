@@ -3,7 +3,9 @@ class_name SkaterAnim
 ##
 ##   output <- state (AnimationNodeTransition, cross-fades every change)
 ##     "fwd"  <- f_move  Blend2(idle, f_push)
-##                         f_push  Blend2(f_lean, f_rate(stride))   f_lean BlendSpace1D(carve_l, glide, carve_r)
+##                         f_push  Blend2(f_lean, f_rate(f_stride))
+##                           f_lean   BlendSpace2D: lean x (carve_l, glide, carve_r) by tuck y (tuck_l, tuck, tuck_r)
+##                           f_stride BlendSpace1D(stride, stride_fast) by speed, time-scaled to the cadence
 ##     "back" <- b_push  Blend2(b_lean, b_rate(back_stride))       b_lean BlendSpace1D(back_carve_l, back_glide, back_carve_r)
 ##     "walk" <- w_rate TimeScale(w_speed)  w_speed BlendSpace1D(snow_idle, waddle, waddle_run) by speed
 ##     one input per one-shot clip (turns, stops, jumps, spins, the fall), restarted each time.
@@ -13,14 +15,18 @@ class_name SkaterAnim
 ## The toe loop and salchow clips are retired (still in the model, not used): every ice jump is
 ## an axel now, chained single, double, triple (the user's call).
 
-const LOOPS := ["idle", "glide", "stride", "carve_l", "carve_r", "back_glide", "back_stride",
+const LOOPS := ["idle", "glide", "stride", "stride_fast", "tuck", "tuck_l", "tuck_r", "carve_l", "carve_r", "back_glide", "back_stride",
 	"back_carve_l", "back_carve_r", "spin", "snow_idle", "waddle", "waddle_run", "hop_air"]
 const SHOTS := ["turn_fb", "turn_bf", "stop", "stop_back",
 	"axel_takeoff", "axel_air", "axel_land", "axel2_takeoff", "axel2_air", "axel2_land",
 	"axel3_takeoff", "axel3_air", "axel3_land", "hop_takeoff", "hop_air", "hop_land",
 	"spin_in", "spin", "spin_out", "fall", "get_up"]
-## Speeds (m/s) at which the waddle clips play whole: still, walking, running.
-const WALK_POINTS := {"snow_idle": 0.0, "waddle": 1.6, "waddle_run": 3.0}
+## Each waddle clip's own walking speed (m/s): how fast its standing foot slides back under the
+## body (printed by tools/build_skater.py as WADDLE SPEEDS). The blend space is by the clip
+## speeds scaled to where the game walks and runs; w_rate plays it at real speed / clip speed.
+const WADDLE_SPEED := 0.66
+const WADDLE_RUN_SPEED := 1.20
+const WALK_POINTS := {"snow_idle": 0.0, "waddle": 1.1, "waddle_run": 2.0}
 ## Seconds a change of state takes to blend.
 const XFADE := 0.12
 
@@ -37,17 +43,27 @@ static func build(model: Node3D) -> AnimationTree:
 		player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR if LOOPS.has(String(clip)) else Animation.LOOP_NONE
 	var bt := AnimationNodeBlendTree.new()
 	# forward
-	var f_lean := AnimationNodeBlendSpace1D.new()
-	f_lean.min_space = -1.0
-	f_lean.max_space = 1.0
-	f_lean.add_blend_point(_clip("carve_l"), -1.0, -1, "carve_l")
-	f_lean.add_blend_point(_clip("glide"), 0.0, -1, "glide")
-	f_lean.add_blend_point(_clip("carve_r"), 1.0, -1, "carve_r")
+	# coasting: x is the lean into a turn (-1 left .. 1 right), y how tucked (0 upright .. 1 tucked)
+	var f_lean := AnimationNodeBlendSpace2D.new()
+	f_lean.min_space = Vector2(-1, 0)
+	f_lean.max_space = Vector2(1, 1)
+	f_lean.sync = true
+	for p in [["carve_l", -1, 0], ["glide", 0, 0], ["carve_r", 1, 0], ["tuck_l", -1, 1], ["tuck", 0, 1], ["tuck_r", 1, 1]]:
+		f_lean.add_blend_point(_clip(p[0]), Vector2(p[1], p[2]), -1, p[0])
 	bt.add_node("f_lean", f_lean)
-	bt.add_node("f_stride", _clip("stride"))
+	# striding: short quick pushes slow, long deep ones at speed (same timing, blended in step)
+	var f_stride := AnimationNodeBlendSpace1D.new()
+	f_stride.min_space = 0.0
+	f_stride.max_space = 1.0
+	f_stride.sync = true
+	f_stride.add_blend_point(_clip("stride"), 0.0, -1, "stride")
+	f_stride.add_blend_point(_clip("stride_fast"), 1.0, -1, "stride_fast")
+	bt.add_node("f_stride", f_stride)
 	bt.add_node("f_rate", AnimationNodeTimeScale.new())
 	bt.connect_node("f_rate", 0, "f_stride")
-	bt.add_node("f_push", AnimationNodeBlend2.new())
+	var f_push := AnimationNodeBlend2.new()
+	f_push.sync = true                  # the stride keeps time while coasting, so pushes stay in step
+	bt.add_node("f_push", f_push)
 	bt.connect_node("f_push", 0, "f_lean")
 	bt.connect_node("f_push", 1, "f_rate")
 	bt.add_node("f_idle", _clip("idle"))
@@ -65,7 +81,9 @@ static func build(model: Node3D) -> AnimationTree:
 	bt.add_node("b_stride", _clip("back_stride"))
 	bt.add_node("b_rate", AnimationNodeTimeScale.new())
 	bt.connect_node("b_rate", 0, "b_stride")
-	bt.add_node("b_push", AnimationNodeBlend2.new())
+	var b_push := AnimationNodeBlend2.new()
+	b_push.sync = true
+	bt.add_node("b_push", b_push)
 	bt.connect_node("b_push", 0, "b_lean")
 	bt.connect_node("b_push", 1, "b_rate")
 	# waddling on snow

@@ -13,25 +13,30 @@ const NOISE := preload("res://textures/ice/noise.png")
 const MARKS := preload("res://textures/ice/ice_marks.png")
 const FOG := preload("res://textures/ice/ice_fog.png")
 
-## Where the trees stand, (position, the ground's up there): from tools/build_pond.py.
+## Where the trees stand on the snow islands, (position, up: straight out from the planet's
+## centre): the TREE lines of tools/build_pond.py.
 const TREES := [
-	[Vector3(20.43, 8.85, 0.57), Vector3(0.917, 0.398, 0.029)],
-	[Vector3(15.24, 11.72, 11.32), Vector3(0.685, 0.527, 0.504)],
-	[Vector3(6.46, 13.56, 16.49), Vector3(0.290, 0.611, 0.737)],
-	[Vector3(-0.58, 14.88, 16.61), Vector3(-0.031, 0.666, 0.745)],
-	[Vector3(-14.11, 11.02, 13.29), Vector3(-0.632, 0.491, 0.600)],
-	[Vector3(-18.65, 11.73, 3.66), Vector3(-0.836, 0.525, 0.161)],
-	[Vector3(-18.16, 11.80, -5.19), Vector3(-0.811, 0.538, -0.230)],
-	[Vector3(-11.80, 12.82, -13.90), Vector3(-0.536, 0.572, -0.620)],
-	[Vector3(-4.40, 13.86, -16.95), Vector3(-0.199, 0.616, -0.762)],
-	[Vector3(6.62, 13.23, -16.68), Vector3(0.296, 0.590, -0.751)],
-	[Vector3(15.89, 12.88, -8.90), Vector3(0.710, 0.588, -0.388)],
-	[Vector3(6.70, -19.75, 7.97), Vector3(0.294, -0.878, 0.378)],
-	[Vector3(15.27, -2.92, -15.98), Vector3(0.674, -0.131, -0.727)],
-	[Vector3(4.45, -8.27, 20.19), Vector3(0.201, -0.356, 0.913)],
-	[Vector3(4.03, -21.56, -4.17), Vector3(0.179, -0.973, -0.145)],
-	[Vector3(19.29, -10.25, -4.76), Vector3(0.842, -0.474, -0.256)],
+	[Vector3(-10.82, 17.16, 9.52), Vector3(-0.483, 0.766, 0.425)],
+	[Vector3(-9.51, 16.36, 11.90), Vector3(-0.425, 0.732, 0.532)],
+	[Vector3(-7.29, 18.43, 10.63), Vector3(-0.324, 0.819, 0.473)],
+	[Vector3(12.88, 14.86, -10.83), Vector3(0.574, 0.662, -0.482)],
+	[Vector3(14.03, 15.76, -7.77), Vector3(0.624, 0.701, -0.346)],
+	[Vector3(11.73, 17.90, -6.42), Vector3(0.525, 0.801, -0.287)],
+	[Vector3(12.90, 3.98, 17.99), Vector3(0.574, 0.177, 0.800)],
+	[Vector3(11.82, 6.87, 17.70), Vector3(0.529, 0.307, 0.791)],
+	[Vector3(-19.30, 0.41, -11.47), Vector3(-0.860, 0.018, -0.511)],
+	[Vector3(-20.37, 5.35, -7.47), Vector3(-0.912, 0.239, -0.334)],
+	[Vector3(-6.68, -9.63, -19.03), Vector3(-0.299, -0.431, -0.851)],
+	[Vector3(-7.54, -6.38, -20.15), Vector3(-0.336, -0.284, -0.898)],
+	[Vector3(-1.15, -14.87, 16.76), Vector3(-0.051, -0.663, 0.747)],
+	[Vector3(-2.64, -16.79, 14.56), Vector3(-0.118, -0.750, 0.651)],
+	[Vector3(10.88, -19.54, -2.78), Vector3(0.483, -0.867, -0.123)],
+	[Vector3(-4.23, -22.10, -0.68), Vector3(-0.188, -0.982, -0.030)],
 ]
+## Things further from the camera than this (m) are round the planet's curve, out of sight, and
+## not drawn: the frozen patches and fish, and (further) the trees.
+const FROZEN_RANGE := 20.0
+const TREE_RANGE := 32.0
 
 var skater: Skater
 var cam: SkateCam
@@ -134,7 +139,7 @@ func _planet() -> void:
 	ice_material.set_shader_parameter(&"fog_map", FOG)
 	ice_material.set_shader_parameter(&"noise_tex", NOISE)
 	ice_material.set_shader_parameter(&"scratches", trails.get_texture())
-	for n in ["ground", "snowbanks", "ice_surface"]:
+	for n in ["ground", "ice_surface"]:
 		var mi := _mesh(pond, n)
 		if mi == null:
 			push_warning("pond.glb has no " + n)
@@ -148,6 +153,9 @@ func _planet() -> void:
 		add_child(body)
 		body.global_transform = mi.global_transform
 	_mesh(pond, "ice_surface").cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# the frozen patches under the ice: only those near enough to be seen are drawn
+	for c in pond.find_children("frozen_*", "", true, false):
+		_cull(c, FROZEN_RANGE)
 
 
 func _mesh(root: Node, name: String) -> MeshInstance3D:
@@ -173,12 +181,20 @@ func _trees() -> void:
 		var side := n.cross(Vector3(0.3, 0.1, 1.0)).normalized()
 		t.transform = Transform3D(Basis(side, n, side.cross(n)).orthonormalized(), at)
 		add_child(t)
+		_cull.call_deferred(t, TREE_RANGE)
 		obstacles.append({"at": at, "radius": 0.9 + 0.25 * (i % 3)})
-	# the rim rocks block too, roughly
 	skater_obstacles = obstacles
 
 
 var skater_obstacles := []
+
+
+## Stops drawing everything under `n` further than `range_m` from the camera.
+func _cull(n: Node, range_m: float) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).visibility_range_end = range_m
+	for c in n.get_children():
+		_cull(c, range_m)
 
 
 func _falling_snow() -> void:
@@ -188,7 +204,7 @@ func _falling_snow() -> void:
 	_snow.amount = 450
 	_snow.lifetime = 9.0
 	_snow.preprocess = 9.0
-	_snow.local_coords = true
+	_snow.local_coords = false     # flakes stay where they fall; only where new ones appear follows
 	_snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	_snow.emission_box_extents = Vector3(16, 1, 16)
 	_snow.position = Vector3(0, 11, 0)
@@ -236,8 +252,10 @@ func _physics_process(delta: float) -> void:
 	skater.drive(delta, want, pressed, held)
 	arena.step(delta)
 	_frame += 1
-	# snow falls round the skater, along its up
-	_snow_follow.global_transform = Transform3D(Basis(skater.right(), skater.up, -skater.fwd), skater.global_position)
+	# snow falls round the skater toward the planet's centre; the box goes with it but never turns
+	# with its facing (world space flakes, gravity along the local down)
+	_snow_follow.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, skater.up)), skater.global_position)
+	_snow.gravity = -skater.up * 0.9
 	if _args.has("shot") and _frame == int(_args.get("frames", "120")):
 		_save_shot(_args["shot"])
 

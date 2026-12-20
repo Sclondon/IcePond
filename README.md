@@ -1,6 +1,6 @@
 # Waddle Waltz (repo and folder: IcePond / ice-pond)
 
-A penguin ice skating on a frozen pond on a little snowy planet in space, after the feel of Mario Galaxy 2's
+A penguin ice skating on a little frozen planet in space (ice all over, snow islands with trees), after the feel of Mario Galaxy 2's
 skating (gliding momentum, wide carves, gentle push strides, spins and jumps; our own game, art and sound).
 Sister project of Fish & Slips (`../new-game-project`): the penguin, its rig, its cel shader and its textures are
 copied from there. Godot 4.7+ (runs on 4.8), GL Compatibility, Jolt, phone first (portrait). On the arcade as
@@ -14,10 +14,11 @@ Web build: `"$G" --headless --path . --export-release "Web" build/index.html`, c
 | On screen | Keys | Pad | What |
 | --- | --- | --- | --- |
 | stick (left half, wherever the thumb lands) | WASD / arrows | left stick | skate that way; holding it pushes strides, steering carves |
-| big button (a leap) | Space | A | jump: an axel; press again right as it lands for a double, then a triple. On snow, a hop |
-| spiral | E | X | spin on the spot, as long as it's held (at least 1 s) |
-| two arrows | Q | Y | turn round between forward and backward skating |
-| blade with spray | Shift | B | hockey stop |
+| big button (an up arrow) | Space | A | jump: an axel; press again right as it lands for a double, then a triple. On snow, a hop |
+| spiral | E or Q | X or Y | tap: turn round between forward and backward skating; hold: spin until let go |
+| an X | Shift | B | hockey stop |
+
+The stick steers in every move: in the air, spins, turn-arounds and stops.
 
 On the snow the penguin waddles (walks at the stick's pace); back on the ice it slides again. Hitting a tree fast
 knocks it over.
@@ -36,7 +37,7 @@ Two copies on a local server: `sh tools/arena_net_test.sh <scareathon-v3>/server
 - `scripts/skater.gd` (`Skater`): the skating and waddling controller on the sphere, its clothes and its ice
   shavings. `scripts/skater_bot.gd` (`SkaterBot`) drives a CPU penguin. `scripts/skater_anim.gd` builds the
   AnimationTree. `scripts/skate_cam.gd` the follow camera. `scripts/touch_controls.gd`, `scripts/controls.gd`
-  the controls. `scripts/planet.gd` the planet's size, the pond's outline and the ice texture map.
+  the controls. `scripts/planet.gd` the planet's size, its snow islands and the ice texture map (octahedral, whole sphere).
 - `shaders/ice.gdshader` (the ice), `shaders/snow.gdshader` (snow, triplanar copy of Fish & Slips'),
   `shaders/space_sky.gdshader`, `shaders/penguin_cel.gdshader` (Fish & Slips', unchanged). With the trees'
   GameCommon ornaments and lights that is the whole shader list.
@@ -44,7 +45,7 @@ Two copies on a local server: `sh tools/arena_net_test.sh <scareathon-v3>/server
   - `tools/build_skater.py` -> `models/penguin/penguin_skater.glb`: the gentoo (bare feet), its clips (skating,
     waddling, axels single to triple), and the scarf, beanies and earmuffs.
     `tools/look_skater.py` renders a sheet of key poses from four sides.
-  - `tools/build_pond.py` -> `models/pond/pond.glb`: planet, pond basin, ice shell, banks, rocks, frozen things.
+  - `tools/build_pond.py` -> `models/pond/pond.glb`: planet: ice shell, bed, snow islands, rocks, patches of frozen things.
     `tools/pond_look.gd` checks and pictures it.
   - Trees: `scripts/decorated_tree.gd` (`DecoratedTree`) grows needles with GameCommon's PineTree and adds
     Blender snow caps and a mound (`tools/export_tree_fronds.gd` -> `pine_fronds.json` -> `tools/build_trees.py`

@@ -2,21 +2,28 @@ class_name IceTrails
 extends SubViewport
 ## The marks every penguin's feet leave in the ice (see CLAUDE.md, "Decision: trails in the ice").
 ##
-## A small 2D render target in the pond's own map (Planet.ice_uv) that is never cleared: each
-## frame it draws only the new bits of line under the feet, added on top of what is there, and
-## every FADE_EVERY seconds a faint subtract pass takes a step off everything, so a line stays
-## crisp for a while and then fades out over about half a minute. The ice shader reads it as
-## its `scratches` texture. Cost: one small canvas pass a frame, nothing on the CPU per pixel.
+## A 2D render target over the whole planet (Planet.ice_uv, an octahedral map, ~3.8 cm a pixel)
+## that is never cleared. Each frame it draws only the new pieces of line under the feet. Two
+## channels: R is where the ice has been cut (written whole, never fades: the shader sharpens it
+## into a crisp edge), G how fresh and deep the cut is (a stop digs in more); every FADE_EVERY
+## seconds a faint subtract takes a step off G only, so a line stays crisp while it fades out over
+## about half a minute. Lines are drawn over what is there (mix, not add), so where the pieces of a
+## line join or overlap nothing doubles up: one unbroken line, not a string of beads (the user:
+## "The skating marks look like a bunch of little circles rather than a line").
+## Cost: one canvas pass a frame with a few short lines, nothing on the CPU per pixel.
 
-const SIZE := 1024
+const SIZE := 2048
 ## Seconds between fade steps; each takes 1/255 off, so a full-strength line lasts ~FADE_EVERY*255 s.
 const FADE_EVERY := 0.25
-## Line width in pixels of the map (one is ~4 cm on the ice).
-const WIDTH := 1.7
+## How wide a cut is on the ice (metres): a light glide, and how much wider at full strength.
+const WIDTH_M := 0.025
+const WIDTH_DIG_M := 0.035
+## Never thinner than this (pixels of the map), so a line can't break up into dots.
+const MIN_PX := 1.3
 
 var _pen: Node2D
 var _fade: ColorRect
-var _segments: Array = []          # [from, to, strength]
+var _segments: Array = []          # [from, to, strength, width px]
 var _drew := false
 var _last := {}                    # foot id -> last point in the map, or absent
 var _fade_clock := 0.0
@@ -29,14 +36,14 @@ func _init() -> void:
 	render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
 	render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_pen = Node2D.new()
-	var add := CanvasItemMaterial.new()
-	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	_pen.material = add
+	var over := CanvasItemMaterial.new()
+	over.blend_mode = CanvasItemMaterial.BLEND_MODE_MIX
+	_pen.material = over
 	_pen.draw.connect(_draw_pen)
 	add_child(_pen)
 	_fade = ColorRect.new()
 	_fade.size = Vector2(SIZE, SIZE)
-	_fade.color = Color(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 1.0)
+	_fade.color = Color(0.0, 1.0 / 255.0, 0.0, 1.0)
 	var sub := CanvasItemMaterial.new()
 	sub.blend_mode = CanvasItemMaterial.BLEND_MODE_SUB
 	_fade.material = sub
@@ -46,22 +53,23 @@ func _init() -> void:
 
 ## A foot at a world point on the ice (strength 0 lifts it: the line breaks there).
 func mark(foot: int, at: Vector3, strength: float) -> void:
-	var p := Planet.ice_uv(at) * SIZE
-	var last = _last.get(foot)
 	if strength <= 0.0:
 		_last.erase(foot)
 		return
+	var p := Planet.ice_uv(at) * SIZE
+	var last = _last.get(foot)
 	if last == null:
 		_last[foot] = p
 		return
 	var from: Vector2 = last
 	var d := from.distance_to(p)
-	if d < 0.6:
-		return                       # wait till it has moved a little: no build-up standing still
+	if d < 1.0:
+		return                       # wait till it has moved a pixel: fewer, longer pieces
 	_last[foot] = p
 	if d > 30.0:
-		return
-	_segments.append([from, p, strength])
+		return                       # across a fold of the map, or a jump: start afresh
+	var w := maxf(MIN_PX, (WIDTH_M + WIDTH_DIG_M * strength) * Planet.px_per_m(at, SIZE))
+	_segments.append([from, p, strength, w])
 
 
 func _process(delta: float) -> void:
@@ -76,6 +84,6 @@ func _process(delta: float) -> void:
 func _draw_pen() -> void:
 	_drew = not _segments.is_empty()
 	for s in _segments:
-		var k: float = 0.8 * s[2]
-		_pen.draw_line(s[0], s[1], Color(k, k, k, k), WIDTH, true)
+		var k: float = clampf(0.35 + 0.65 * s[2], 0.0, 1.0)
+		_pen.draw_line(s[0], s[1], Color(1.0, k, 0.0, 1.0), s[3], true)
 	_segments.clear()

@@ -1,8 +1,8 @@
 class_name TouchControls
 extends Control
-## Every control on screen: a thumb stick (left half, wherever the thumb lands) and four round
-## buttons on the right, each drawn as a symbol: jump (a leap with a loop for the turn), spin
-## (a spiral), turn round (two arrows chasing round) and stop (a blade throwing up spray). They
+## Every control on screen: a thumb stick (left half, wherever the thumb lands) and three round
+## buttons on the right, each drawn as a symbol: jump (an up arrow), spin
+## (a spiral: tap to turn round, hold to spin) and stop (an X). They
 ## press the same input actions as the keys and the gamepad. The mouse works them too.
 
 ## The stick, -1..1 (y down is back), for whoever reads it.
@@ -11,7 +11,6 @@ static var stick := Vector2.ZERO
 const BUTTONS := [
 	{"action": "jump", "icon": "jump", "big": true},
 	{"action": "spin", "icon": "spin", "big": false},
-	{"action": "turn", "icon": "turn", "big": false},
 	{"action": "stop", "icon": "stop", "big": false},
 ]
 const ICE := Color(0.86, 0.95, 1.0)
@@ -49,7 +48,6 @@ func _button_spots() -> Array:
 		[jump, big],
 		[jump + Vector2(-big - small - 22.0 * u, 34.0 * u), small],
 		[jump + Vector2(-big * 0.35, -big - small - 26.0 * u), small],
-		[jump + Vector2(-big - small - 4.0 * u, -big - 14.0 * u), small],
 	]
 
 
@@ -131,16 +129,9 @@ func _arrow_head(at: Vector2, dir: Vector2, size: float) -> void:
 
 func _icon(kind: String, c: Vector2, s: float, w: float) -> void:
 	match kind:
-		"jump":
-			var pts := PackedVector2Array()
-			for i in 25:
-				var t := i / 24.0
-				var x := lerpf(-0.9, 0.75, t)
-				var y := 0.75 - 1.9 * (1.0 - pow(2.0 * t - 1.0, 2.0)) * 0.75
-				pts.append(c + Vector2(x, y) * s)
-			draw_polyline(pts, ICE, w, true)
-			draw_arc(c + Vector2(-0.05, -0.62) * s, 0.28 * s, 0, TAU, 24, ICE, w * 0.8, true)
-			_arrow_head(pts[24], pts[24] - pts[21], w * 2.2)
+		"jump":    # a plain up arrow
+			draw_line(c + Vector2(0, 0.85) * s, c + Vector2(0, -0.45) * s, ICE, w, true)
+			_arrow_head(c + Vector2(0, -0.45) * s, Vector2(0, -1), w * 3.2)
 		"spin":
 			var sp := PackedVector2Array()
 			for i in 40:
@@ -149,20 +140,6 @@ func _icon(kind: String, c: Vector2, s: float, w: float) -> void:
 				sp.append(c + Vector2(cos(t), sin(t)) * rr * s)
 			draw_polyline(sp, ICE, w, true)
 			_arrow_head(sp[39], sp[39] - sp[37], w * 2.0)
-		"turn":
-			draw_arc(c, 0.8 * s, PI * 1.1, PI * 1.9, 20, ICE, w, true)
-			draw_arc(c, 0.8 * s, PI * 0.1, PI * 0.9, 20, ICE, w, true)
-			var a1 := c + Vector2(cos(PI * 1.9), sin(PI * 1.9)) * 0.8 * s
-			var a2 := c + Vector2(cos(PI * 0.9), sin(PI * 0.9)) * 0.8 * s
-			_arrow_head(a1, Vector2(-sin(PI * 1.9), cos(PI * 1.9)), w * 2.0)
-			_arrow_head(a2, Vector2(-sin(PI * 0.9), cos(PI * 0.9)), w * 2.0)
-		"stop":
-			draw_line(c + Vector2(-0.85, 0.45) * s, c + Vector2(0.55, 0.45) * s, ICE, w, true)
-			draw_arc(c + Vector2(0.55, 0.25) * s, 0.2 * s, -PI * 0.5, PI * 0.5, 10, ICE, w, true)
-			draw_line(c + Vector2(-0.6, 0.45) * s, c + Vector2(-0.6, 0.15) * s, ICE, w * 0.8, true)
-			draw_line(c + Vector2(0.3, 0.45) * s, c + Vector2(0.3, 0.15) * s, ICE, w * 0.8, true)
-			draw_line(c + Vector2(-0.85, 0.15) * s, c + Vector2(0.55, 0.15) * s, ICE, w * 0.8, true)
-			for k in 3:
-				var base := c + Vector2(-0.9 - k * 0.05, 0.3) * s
-				var dir := Vector2(-0.6 - k * 0.15, -0.6 + k * 0.35).normalized()
-				draw_line(base + dir * 0.25 * s, base + dir * 0.65 * s, ICE, w * 0.8, true)
+		"stop":    # a plain X
+			draw_line(c + Vector2(-0.7, -0.7) * s, c + Vector2(0.7, 0.7) * s, ICE, w, true)
+			draw_line(c + Vector2(0.7, -0.7) * s, c + Vector2(-0.7, 0.7) * s, ICE, w, true)

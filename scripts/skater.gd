@@ -29,8 +29,8 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var air_drag := 0.012
 @export_group("Snow")
 ## Waddling speed on snow at half and full stick (m/s).
-@export var walk_speed := 1.6
-@export var run_speed := 3.0
+@export var walk_speed := 1.1
+@export var run_speed := 2.0
 ## How fast it gets up to walking speed, and how fast speed from the ice dies on snow (m/s^2).
 @export var walk_accel := 8.0
 @export var snow_brake := 7.0
@@ -46,12 +46,21 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var carve_cost := 0.05
 ## How far the body rolls into a carve, on top of the clip's own lean (degrees).
 @export var extra_lean := 10.0
+## Sideways pull of a turn (turn rate x speed, m/s^2) that gives the full carve lean.
+@export var lean_pull := 7.0
+## Speed (m/s) where it starts to tuck down while coasting; fully tucked near top speed.
+@export var tuck_from := 5.0
+## Strides a second when slow (quick pumping) and near top speed (long held glides).
+@export var stride_quick := 1.4
+@export var stride_slow := 0.75
 @export_group("Moves")
 ## Hockey stop deceleration (m/s^2) and the least speed it needs.
 @export var stop_decel := 15.0
 @export var stop_min_speed := 1.2
+## Holding the spin button longer than this (seconds) turns the turn-around into a spin.
+@export var spin_hold := 0.2
 ## A spin keeps going while the button is held, at least and at most this long (seconds).
-@export var spin_min := 1.0
+@export var spin_min := 0.25
 @export var spin_max := 6.0
 ## Hitting a tree faster than this (m/s, straight at it) knocks the skater over.
 @export var fall_speed := 3.5
@@ -60,6 +69,17 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 ## Seconds around touching down in which a jump press chains the next axel (before and after).
 @export var chain_early := 0.15
 @export var chain_late := 0.22
+## Steering in the air (m/s^2): how hard the stick bends the path of a jump on the ice. Weaker
+## than skating, so it curves and nudges the landing but can't turn round on the spot.
+@export var air_accel := 4.0
+## The fastest the stick can push a jump along (m/s); a jump already going faster keeps its speed.
+@export var air_speed := 4.5
+## Steering during a turn-around (m/s^2): enough to carve out of it.
+@export var turn_accel := 9.0
+## Steering during spins and hockey stops (m/s^2): a drift of where it slides.
+@export var spin_accel := 4.0
+## How fast a turn-around plays against its clip (1.6: the 0.67 s clip takes about 0.4 s).
+@export var turn_rate := 1.6
 
 const MODEL_LIFT := 0.700         # the feet's lowest point is this far below the model's origin
 ## Axel clip sets for single, double and triple.
@@ -102,6 +122,10 @@ var _phase := 0.0
 var _moving := 0.0
 var _lean := 0.0
 var _roll := 0.0
+var _tuck := 0.0                   # 0 upright .. 1 tucked, by speed
+var _long := 0.0                   # 0 short quick strides .. 1 long deep ones, by speed
+var _turning := 0.0                # sideways pull of the turn (m/s^2: turn rate x speed), smoothed
+var _last_trav := Vector3.ZERO
 var _turn_goal := Vector3.ZERO
 var _sprays: Array[CPUParticles3D] = []
 var _spray_next := 0
@@ -129,7 +153,7 @@ func _ready() -> void:
 	tree = SkaterAnim.build(model)
 	_skeleton = model.get_node("penguin_rig/Skeleton3D")
 	_feet = [_skeleton.find_bone("foot_r"), _skeleton.find_bone("foot_l")]
-	for i in 5:
+	for i in 8:
 		var e := _make_spray()
 		add_child(e)
 		_sprays.append(e)
@@ -150,11 +174,14 @@ const PALETTE := [Color(0.88, 0.26, 0.24), Color(0.98, 0.84, 0.28), Color(0.22, 
 var look := {"scarf": [PALETTE[0], PALETTE[1]], "beanie_bobble": [PALETTE[0], PALETTE[6]]}
 
 
-## A look for a CPU penguin: always at least one piece, colours from the palette.
+## A random look: about a quarter wear nothing (the user: "some should be wearing nothing"),
+## the rest at least one piece; colours from the palette.
 static func random_look(seed_value: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var out := {}
+	if rng.randf() < 0.25:
+		return out
 	while out.is_empty():
 		if rng.randf() < 0.65:
 			out["scarf"] = true
@@ -163,7 +190,7 @@ static func random_look(seed_value: int) -> Dictionary:
 			out["beanie"] = true
 		elif hat < 0.6:
 			out["beanie_bobble"] = true
-		if rng.randf() < (0.6 if hat >= 0.6 else 0.25):
+		elif rng.randf() < 0.6:            # earmuffs only without a beanie (the user's call)
 			out["earmuffs"] = true
 	for k in out:
 		var a: Color = PALETTE[rng.randi() % PALETTE.size()]
@@ -200,6 +227,11 @@ func dress(new_look: Dictionary) -> void:
 
 
 func _dress() -> void:
+	# earmuffs OR a beanie, never both (the user: "they shouldnt be able to wear ear muffs and
+	# beanies at the same time"); every look comes through here, the network's too
+	if look.has("earmuffs") and (look.has("beanie") or look.has("beanie_bobble")):
+		look = look.duplicate()
+		look.erase("earmuffs")
 	var skel := model.get_node("penguin_rig/Skeleton3D")
 	var body_mat := _cel(BODY, false)
 	(skel.get_node("penguin") as MeshInstance3D).set_surface_override_material(0, body_mat)
@@ -295,7 +327,7 @@ func grounded() -> bool:
 ## Called each physics step with the wanted direction on the ground (world, tangent, length 0..1)
 ## and which buttons were just pressed / are held.
 func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -> void:
-	_mode_time += delta
+	_mode_time += delta * (turn_rate if mode == Mode.TURN else 1.0)
 	var spd := vel.length()
 	var mag := minf(want.length(), 1.0)
 	var trav := travel()
@@ -317,15 +349,17 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				_start_jump(0)
 			elif walking:
 				pass                        # on snow: no spins, turn-arounds or stops
-			elif pressed.get("spin", false):
-				_enter(Mode.SPIN_IN, "spin_in")
-			elif pressed.get("turn", false):
+			elif pressed.get("spin", false) or pressed.get("turn", false):
+				# one button (the user's call): a tap turns round, held it becomes a spin. The turn
+				# starts at once, so a tap feels instant; still held after spin_hold, it spins
 				_enter(Mode.TURN, "turn_bf" if backward else "turn_fb")
 				_turn_goal = -fwd
 			elif pressed.get("stop", false) and spd > stop_min_speed:
 				_enter(Mode.STOP, "stop_back" if backward else "stop")
 		Mode.TURN:
-			if _mode_time >= _mode_len:
+			if held.get("spin", false) and _mode_time >= spin_hold * turn_rate:
+				_enter(Mode.SPIN_IN, "spin_in")
+			elif _mode_time >= _mode_len:
 				backward = not backward
 				fwd = _turn_goal
 				if spd > 0.5:
@@ -362,7 +396,7 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				_start_jump(chain + 1)
 			elif _mode_time >= _mode_len:
 				chain = 0
-				if axel:
+				if axel and not walking:    # (landed on snow: it walks on facing its way)
 					backward = true
 					if spd > 0.5:
 						fwd = -vel.normalized()
@@ -373,7 +407,8 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				_enter(Mode.SPIN, "spin")
 		Mode.SPIN:
 			vel = vel.move_toward(Vector3.ZERO, 3.0 * delta)
-			if (_mode_time >= spin_min and not held.get("spin", false)) or _mode_time >= spin_max:
+			if (_mode_time >= spin_min and not held.get("spin", false)) or _mode_time >= spin_max \
+					or (_mode_time > 0.15 and pressed.get("spin", false)):    # press again to come out early
 				_enter(Mode.SPIN_OUT, "spin_out")
 		Mode.SPIN_OUT:
 			vel = vel.move_toward(Vector3.ZERO, 2.0 * delta)
@@ -403,11 +438,22 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 		_set_state(_loco_state())
 	elif walking and _jump == "hop" and (mode == Mode.AIR or mode == Mode.TAKEOFF or mode == Mode.LAND):
 		_walk_step(delta, want, mag)        # a hop keeps walking pace and can be steered
+	elif walking and mode == Mode.TURN:
+		vel = vel.move_toward(Vector3.ZERO, snow_brake * 0.5 * delta)
+	elif mode == Mode.AIR or mode == Mode.TAKEOFF or mode == Mode.LAND:
+		vel = vel.move_toward(Vector3.ZERO, 0.1 * delta)
+		_drift(want, mag, air_accel * delta, maxf(vel.length(), air_speed))
+	elif mode == Mode.TURN:
+		_drift(want, mag, turn_accel * delta, maxf(vel.length(), air_speed))
+	elif mode == Mode.SPIN_IN or mode == Mode.SPIN or mode == Mode.SPIN_OUT:
+		_drift(want, mag, spin_accel * delta, maxf(vel.length(), 1.5))
+	elif mode == Mode.STOP:
+		_drift(want, mag, spin_accel * delta, vel.length())     # steers the slide, never speeds it up
 	elif mode == Mode.AIR or mode == Mode.TAKEOFF or mode == Mode.LAND or mode == Mode.TURN:
 		vel = vel.move_toward(Vector3.ZERO, (0.1 if not walking else snow_brake * 0.5) * delta)
 
 	_animate(delta)
-	tree.advance(delta)
+	tree.advance(delta * (turn_rate if mode == Mode.TURN else 1.0))
 	_root_motion()
 	_move(delta)
 	_bump_obstacles()
@@ -438,6 +484,25 @@ func _set_state(state: String) -> void:
 	(tree.tree_root as AnimationNodeBlendTree).get_node("state").xfade_time = 0.3 if slow else SkaterAnim.XFADE
 	_clip = state
 	tree.set("parameters/state/transition_request", state)
+	if state == "fwd" or state == "back":
+		_phase = 0.0                    # the stride clip starts over: its pushes and the code's stay in step
+
+
+## No move takes the stick away (the user: "you cant control him in the air", "The spin trick and
+## turnaround buttons similarly disable your controls"). In the air, landings, turn-arounds, spins
+## and stops the stick pushes the velocity toward where it points (`push` m/s this step, speed capped
+## at `top`), and the body (facing, which a clip's root-motion turn spins on top of) turns with the
+## path, so the landing or the end of the move faces the new way.
+func _drift(want: Vector3, mag: float, push: float, top: float) -> void:
+	if mag < 0.15:
+		return
+	var before := vel
+	var flat := (want - up * want.dot(up)).normalized()
+	vel = (vel + flat * mag * push).limit_length(top)
+	if before.length() > 0.3 and vel.length() > 0.3:
+		var turn := atan2(before.cross(vel).dot(up), before.dot(vel))
+		fwd = fwd.rotated(up, turn).normalized()
+		_turn_goal = _turn_goal.rotated(up, turn).normalized()
 
 
 ## On snow a hop. On ice an axel: a single, or (chained off a landing) the double or triple. An axel
@@ -494,8 +559,7 @@ func _skate_step(delta: float, mag: float, ang: float) -> void:
 	# pushing: strides when the stick is held roughly the way it's going
 	var pushing := mag > 0.3 and absf(ang) < 1.3 and spd < top
 	stride = move_toward(stride, 1.0 if pushing else 0.0, delta * (3.0 if pushing else 1.6))
-	var cycle := lerpf(1.0, 1.3, k)
-	_phase = fmod(_phase + delta * cycle, 1.0)
+	_phase = fmod(_phase + delta * cadence(), 1.0)
 	var half := fmod(_phase, 0.5)
 	var pulse := sin(PI * half / 0.4) if half < 0.4 else 0.0
 	var gain := push * stride * pulse * (1.0 - clampf(spd / top, 0.0, 1.0) * 0.6)
@@ -513,24 +577,51 @@ func _skate_step(delta: float, mag: float, ang: float) -> void:
 func _animate(delta: float) -> void:
 	var spd := vel.length()
 	_moving = move_toward(_moving, 1.0 if spd > 0.6 or stride > 0.2 else 0.0, delta * 2.5)
-	var k := 0.35 + 0.65 * clampf(spd / 4.0, 0.0, 1.0)
-	var lean_goal := -steer * k if not backward else steer * k
-	_lean = move_toward(_lean, lean_goal, delta * 3.0)
+	# How the pose follows speed and turning (after Liquid Metal's skater; see CLAUDE.md, "Decision:
+	# the skating pose follows speed and turns"). Every input is eased so nothing pops.
+	var trav := travel()
+	var yaw_rate := 0.0
+	if delta > 0.0 and _last_trav.length() > 0.5 and spd > 0.3:
+		yaw_rate = atan2(_last_trav.cross(trav).dot(up), _last_trav.dot(trav)) / delta
+	_last_trav = trav
+	_turning = lerpf(_turning, yaw_rate * spd, 1.0 - exp(-8.0 * delta))     # + pulling left
+	var pull := clampf(_turning / lean_pull, -1.0, 1.0)
+	var lean_goal := -pull if not backward else pull
+	_lean = lerpf(_lean, lean_goal, 1.0 - exp(-6.0 * delta))
+	_tuck = lerpf(_tuck, smoothstep(tuck_from, top_forward * 0.92, spd), 1.0 - exp(-2.5 * delta))
+	_long = lerpf(_long, smoothstep(1.5, top_forward * 0.8, spd), 1.0 - exp(-3.0 * delta))
 	tree.set("parameters/f_move/blend_amount", _moving)
 	tree.set("parameters/f_push/blend_amount", stride)
 	tree.set("parameters/b_push/blend_amount", stride)
-	tree.set("parameters/f_lean/blend_position", _lean)
+	tree.set("parameters/f_lean/blend_position", Vector2(_lean, _tuck))
 	tree.set("parameters/b_lean/blend_position", _lean)
-	var rate := lerpf(1.0, 1.3, clampf(spd / top_forward, 0.0, 1.0))
-	tree.set("parameters/f_rate/scale", rate)
-	tree.set("parameters/b_rate/scale", rate)
-	# waddling: idle, walk and run by speed, a touch quicker as it speeds up
+	tree.set("parameters/f_stride/blend_position", _long)
+	tree.set("parameters/f_rate/scale", cadence())
+	tree.set("parameters/b_rate/scale", cadence())
+	# waddling: idle, walk and run by speed, played so the standing foot keeps pace with the ground
 	tree.set("parameters/w_speed/blend_position", spd)
-	tree.set("parameters/w_rate/scale", 0.85 + 0.35 * clampf(spd / run_speed, 0.0, 1.2))
-	var roll_goal := deg_to_rad(extra_lean) * steer * clampf(spd / 5.0, 0.0, 1.0) if mode == Mode.SKATE and not walking else 0.0
+	tree.set("parameters/w_rate/scale", waddle_rate(spd))
+	var roll_goal := deg_to_rad(extra_lean) * pull if mode == Mode.SKATE and not walking else 0.0
 	if backward:
 		roll_goal = -roll_goal      # its travel's left is its own right
 	_roll = lerpf(_roll, roll_goal, 1.0 - exp(-6.0 * delta))
+
+
+## Strides a second against the clip's own (one a second), after Liquid Metal's "pump, then hold
+## the glide": quick pumping strides while slow or pushing hard, long held ones near top speed.
+func cadence() -> float:
+	var k := clampf(vel.length() / top_forward, 0.0, 1.0)
+	return lerpf(stride_quick, stride_slow, smoothstep(0.0, 0.85, k))
+
+
+## How fast the waddle plays so its standing foot moves back exactly as fast as the ground goes by.
+func waddle_rate(spd: float) -> float:
+	var own := SkaterAnim.WADDLE_SPEED
+	var walk_at: float = SkaterAnim.WALK_POINTS["waddle"]
+	var run_at: float = SkaterAnim.WALK_POINTS["waddle_run"]
+	if spd > walk_at:
+		own = lerpf(SkaterAnim.WADDLE_SPEED, SkaterAnim.WADDLE_RUN_SPEED, clampf((spd - walk_at) / (run_at - walk_at), 0.0, 1.0))
+	return clampf(maxf(spd, 0.35) / own, 0.5, 2.6)
 
 
 func _root_motion() -> void:
@@ -625,7 +716,11 @@ func _apply_transform(_delta: float) -> void:
 func _burst(at: Vector3, dir: Vector3, amount: int, speed: float, fan: float = 35.0) -> void:
 	var e: CPUParticles3D = _sprays[_spray_next]
 	_spray_next = (_spray_next + 1) % _sprays.size()
-	var d := dir.normalized() if dir.length() > 0.001 else up
+	# flakes leave in world space (local_coords off): thrown along the blade plus some of the
+	# penguin's own speed, falling toward the planet's centre from where they are thrown
+	var throw := (dir.normalized() if dir.length() > 0.001 else up) * speed + vel * 0.35
+	var d := throw.normalized()
+	speed = throw.length()
 	var side := d.cross(up)
 	if side.length() < 0.01:
 		side = fwd.cross(up)
@@ -817,7 +912,7 @@ func puppet_step(delta: float, time: float) -> void:
 	if r > 1.0:
 		position = up * r                        # (the height is in it already)
 	_animate(delta)
-	tree.advance(delta)
+	tree.advance(delta * (turn_rate if clip < NET_CLIPS.size() and NET_CLIPS[clip].begins_with("turn_") else 1.0))
 	tree.get_root_motion_rotation()              # (its turns come in with the states)
 	_apply_transform(delta)
 	_feet_step(delta)

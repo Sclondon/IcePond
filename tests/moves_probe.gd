@@ -43,14 +43,14 @@ func _run() -> void:
 	print("PUSHED speed %.2f on_ice %s mode %d" % [s.speed(), s.on_ice, s.mode])
 	Input.action_release("move_up")
 	var f0: Vector3 = s.fwd
-	_tap("turn")
+	_tap("spin")
 	await _wait(60)
 	print("TURN backward=%s turned %.1f deg (want 180) speed %.2f" % [s.backward, _angle(f0, s.fwd, s.up), s.speed()])
 	f0 = s.fwd
 	_tap("jump")
 	await _wait(100)
 	print("TOE LOOP backward=%s turned %.1f deg (want 0) mode %d" % [s.backward, _angle(f0, s.fwd, s.up), s.mode])
-	_tap("turn")
+	_tap("spin")
 	await _wait(60)
 	f0 = s.fwd
 	_tap("jump")

@@ -1,7 +1,7 @@
 class_name SkaterBot
 extends RefCounted
-## A CPU penguin's head: picks somewhere to go (mostly about the pond, now and then out across the
-## snow and back), steers round trees and other penguins, and now and then does a move: an axel
+## A CPU penguin's head: picks somewhere to go (anywhere round the planet's ice, now and then up onto a
+## snow island and back), steers round trees and other penguins, and now and then does a move: an axel
 ## (sometimes chained to a double or triple), a turn-around to skate backward a while, a spin, a
 ## stop. It works the same Skater as the player, through the same stick and buttons.
 
@@ -54,7 +54,7 @@ func think(delta: float) -> Array:
 	if _back_time > 0.0:
 		_back_time -= delta
 		if _back_time <= 0.0 and s.mode == Skater.Mode.SKATE and s.backward and not s.walking:
-			pressed["turn"] = true
+			pressed["spin"] = true    # a tap: turn round
 	# chain the axels: press right as it lands
 	if s.mode == Skater.Mode.LAND and _chain_goal > 0 and s.chain < 2:
 		pressed["jump"] = true
@@ -68,7 +68,7 @@ func think(delta: float) -> Array:
 			var c := _rng.randf()
 			_chain_goal = 2 if c < 0.2 else (1 if c < 0.5 else 0)
 		elif roll < 0.6 and not s.backward and spd > 2.0:
-			pressed["turn"] = true
+			pressed["spin"] = true    # a tap: turn round
 			_back_time = _rng.randf_range(2.0, 5.0)
 		elif roll < 0.8 and spd < 4.0:
 			pressed["spin"] = true
@@ -79,18 +79,25 @@ func think(delta: float) -> Array:
 	return [want, pressed, held]
 
 
-## Somewhere new: mostly a spot on the pond, sometimes just out on the snow.
+## Somewhere new, anywhere round the planet: mostly open ice 6-20 m on from where it is (so over a
+## few minutes it goes all the way round), sometimes up onto a snow island and back.
 func _pick_target() -> void:
-	var phi := _rng.randf_range(-PI, PI)
-	var edge := Planet.pond_angle(phi)
-	var theta: float
-	if _rng.randf() < 0.2:
-		theta = edge + _rng.randf_range(2.0, 6.0) / Planet.R_ICE
-		_target_time = 14.0
-	else:
-		theta = _rng.randf() * (edge - 4.0 / Planet.R_ICE)       # more towards the middle
-		_target_time = _rng.randf_range(6.0, 12.0)
-	_target = Vector3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) * Planet.R_ICE
+	var here := skater.position.normalized() if skater.position.length() > 1.0 else Vector3.UP
+	var snow := _rng.randf() < 0.2
+	for _try in 60:
+		var side := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
+		side = side - here * side.dot(here)
+		if side.length() < 0.05:
+			continue
+		var arc := _rng.randf_range(6.0, 20.0) / Planet.R_ICE
+		var d := (here * cos(arc) + side.normalized() * sin(arc)).normalized()
+		var edge := Planet.inside_pond(d * Planet.R_ICE)
+		if (snow and edge < -1.0) or (not snow and edge > 2.0):
+			_target = d * Planet.R_ICE
+			_target_time = 14.0 if snow else _rng.randf_range(6.0, 12.0)
+			return
+	_target = here * Planet.R_ICE
+	_target_time = 1.0
 
 
 ## A push away from trees and other penguins near where it's heading.

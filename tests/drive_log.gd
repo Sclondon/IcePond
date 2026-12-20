@@ -61,7 +61,7 @@ func _physics_process(_d: float) -> bool:
 		step_left = e[0]
 		TouchControls.stick = Vector2(e[1], e[2])
 		if e[3] != "":
-			held = "jump" if e[3] == "chain" else e[3]
+			held = "jump" if e[3] == "chain" else ("spin" if e[3] == "turn" else e[3])   # "turn": a tap of spin
 			_held_for = 0
 			Input.action_press(held)
 	step_left -= 1
@@ -71,7 +71,7 @@ func _physics_process(_d: float) -> bool:
 		Input.action_press(held)
 		step_left = maxi(step_left, 90)
 	_held_for += 1
-	if held != "" and _held_for > 4 and held != "spin":
+	if held != "" and _held_for > 4 and (held != "spin" or SCRIPT[step - 1][3] == "turn"):
 		Input.action_release(held)
 		held = ""
 	var p := s.global_position

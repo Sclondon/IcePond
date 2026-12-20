@@ -345,18 +345,19 @@ def glide(f):
              foot_r=foot_spec(y=0.03), foot_l=foot_spec(y=-0.03))
 
 
-def stride_foot(p):
-    """One foot's push through the stride, p 0..1: push out and back, lift and swing in, glide."""
+def stride_foot(p, out=0.13, back=0.20, lift=0.07, fore=0.08):
+    """One foot's push through the stride, p 0..1: push out and back, lift and swing in, glide.
+    The push is always the first 0.4 of the foot's cycle (the game times its pushes to it)."""
     if p < 0.4:
         k = sm(p / 0.4)
-        return foot_spec(x=0.13 * k, y=-0.20 * k, yaw=28 * k, roll=12 * math.sin(math.pi * min(1.0, p / 0.36)))
+        return foot_spec(x=out * k, y=-back * k, yaw=28 * k, roll=12 * math.sin(math.pi * min(1.0, p / 0.36)))
     if p < 0.62:
         r = (p - 0.4) / 0.22
         s = sm(r)
-        return foot_spec(x=0.13 * (1 - s), y=lerp(-0.20, 0.08, s), z=0.07 * math.sin(math.pi * r), yaw=28 * (1 - s),
+        return foot_spec(x=out * (1 - s), y=lerp(-back, fore, s), z=lift * math.sin(math.pi * r), yaw=28 * (1 - s),
                          pitch=12 * math.sin(math.pi * r))
     g = (p - 0.62) / 0.38
-    return foot_spec(y=0.08 * (1 - g))
+    return foot_spec(y=fore * (1 - g))
 
 
 def stride(f):
@@ -366,6 +367,34 @@ def stride(f):
              neck=-8, head=-4, head_roll=4 * w,
              fr=flip_spec(42, -22 * math.sin(cyc(f, 24, 0.08))), fl=flip_spec(42, 22 * math.sin(cyc(f, 24, 0.08))),
              foot_r=stride_foot(u % 1.0), foot_l=stride_foot((u + 0.5) % 1.0))
+
+
+def stride_fast(f):
+    """Striding at speed (after Liquid Metal's speed-skater lunge): long pushes far out to the
+    side, a deep crouch with the weight swung over the gliding foot, flippers swinging back
+    behind rather than pumping. Same 24-frame timing as stride so the two blend in step; the
+    game slows its cadence at speed, so each push is held into a long glide."""
+    u = f / 24.0
+    w = math.sin(cyc(f, 24, 0.05))
+    swing = math.sin(cyc(f, 24, 0.08))
+    return P(lean=26 + 3 * abs(w), drop=0.12, sway=-0.08 * w, roll=-10 * w, byaw=9 * math.sin(cyc(f, 24)),
+             neck=-16, head=-10, head_roll=5 * w,
+             fr=flip_spec(30, 38 + 16 * swing, 10), fl=flip_spec(30, 38 - 16 * swing, 10),
+             foot_r=stride_foot(u % 1.0, out=0.19, back=0.28, lift=0.09, fore=0.10),
+             foot_l=stride_foot((u + 0.5) % 1.0, out=0.19, back=0.28, lift=0.09, fore=0.10))
+
+
+def tuck(s):
+    """The tucked glide at top speed: crouched low, flippers swept back along the body, feet
+    together; s = 1 carving left, -1 right, 0 straight (the code blends these by turn and speed)."""
+    def at(f):
+        b = math.sin(cyc(f, 48))
+        return P(lean=32 + 1.5 * b, drop=0.15 + 0.005 * b, roll=-16 * s, sway=-0.035 * s, neck=-22, head=-14,
+                 head_yaw=10 * s, head_roll=5 * s,
+                 fr=flip_spec(16 + (10 if s > 0 else 0), 46, 12), fl=flip_spec(16 + (10 if s < 0 else 0), 46, 12),
+                 foot_r=foot_spec(x=-0.01, y=0.02 - 0.04 * s, roll=12 * s),
+                 foot_l=foot_spec(x=-0.01, y=-0.02 + 0.06 * s, roll=-12 * s))
+    return at
 
 
 def carve(s):
@@ -685,10 +714,14 @@ def waddle_gait(n, rock, step, lift, spread, lean, bob):
     return at
 
 
-WADDLE_N = 20          # 0.83 s a cycle
-WADDLE_RUN_N = 13      # 0.54 s
-waddle = waddle_gait(WADDLE_N, rock=10, step=0.07, lift=0.04, spread=30, lean=5, bob=0.02)
-waddle_run = waddle_gait(WADDLE_RUN_N, rock=14, step=0.10, lift=0.06, spread=48, lean=12, bob=0.03)
+WADDLE_N = 16          # 0.67 s a cycle
+WADDLE_RUN_N = 12      # 0.5 s
+# How fast each clip's standing foot slides back under the body (m/s): the clip's own walking
+# speed. The game plays them faster or slower so this matches its real speed (no foot slide).
+#   speed = 2 * step / (half a cycle)
+waddle = waddle_gait(WADDLE_N, rock=10, step=0.11, lift=0.045, spread=30, lean=5, bob=0.02)
+waddle_run = waddle_gait(WADDLE_RUN_N, rock=14, step=0.15, lift=0.065, spread=48, lean=12, bob=0.03)
+print("WADDLE SPEEDS walk %.3f run %.3f" % (2 * 0.11 / (WADDLE_N / 2 / FPS), 2 * 0.15 / (WADDLE_RUN_N / 2 / FPS)))
 
 
 def hop_crouch(k):
@@ -729,6 +762,10 @@ def build_clips():
     make_clip("idle", 48, idle, True)
     make_clip("glide", 48, glide, True)
     make_clip("stride", 24, stride, True)
+    make_clip("stride_fast", 24, stride_fast, True)
+    make_clip("tuck", 48, tuck(0), True)
+    make_clip("tuck_l", 48, tuck(1), True)
+    make_clip("tuck_r", 48, tuck(-1), True)
     make_clip("carve_l", 24, carve(1), True)
     make_clip("carve_r", 24, carve(-1), True)
     make_clip("back_glide", 48, back_glide, True)

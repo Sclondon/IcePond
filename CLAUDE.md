@@ -32,6 +32,19 @@ On the arcade as **Waddle Waltz** (2026-12-19). The user's calls since, in their
 - "The decoration need to be properly on the trees ... Same with the fish ... The ice needs to be more blue
   tinted or have variable fogginess ... proper trails in the ice that persist for a while ... skating particles
   need to spawn actually when they put their feet down ... shouldn't just be a simple square emitter".
+- "The jump doesn't come late or anything, i mean you cant control him in the air or anything" and "The spin
+  trick and turnaround buttons similarly disable your controls": no move takes the stick away (see "Decision: the
+  stick works in every move").
+- "There should just be one spin button, tapping it turns you around, and holding it does the spin". The turn
+  key Q / pad Y now press spin too; the "turn" action is gone.
+- "The jump icon should just be an arrow and the brake an x".
+- "Seems like you didnt take the skate animation mechanics from liquid metal, tuning the skate animation to your
+  speed and turns?" (see "Decision: the skating pose follows speed and turns").
+- "The snow particles also move and turn with your character instead of being in world space": the falling
+  snow was in the skater's own space; now world space, its box follows without turning, gravity to the centre.
+  Shavings carry some of the penguin's speed.
+- "they shouldnt be able to wear ear muffs and beanies at the same time" (enforced in `Skater._dress`, so
+  network looks too) and "some should be wearing nothing" (a quarter bare: Claude's pick of the share).
 
 ## Bug: "it just starts glitching out" (fixed 2026-12-19)
 
@@ -50,7 +63,7 @@ Being shaped by the user: no test lists yet (their rule). Each change: see it lo
 
 Claude's picks, not the user's: the name "Ice Pond" (placeholder), the planet's size (22 m radius), the pond's
 shape and size (reaches ~53 degrees from the pole), the scarf as the only clothing, every speed and turn number,
-the controls (four buttons; which jump comes from which button state), skating on snow allowed but slow, trees
+the controls (three buttons; which jump comes from which button state), skating on snow allowed but slow, trees
 knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry violet sky, the frozen things
 (perch, trout, minnows, weed, stones, branch, a red mitten).
 
@@ -118,13 +131,78 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Alternatives: rotating the body in code (rejected: the user wants Blender-authored motion), a state machine node
   with transitions (more set-up for the same result).
 
+### Decision: ice all over, snow islands (the user's call, 2026-12-19: "Theres too much snow most of the planet should be ice"; Claude's how)
+- What: the ice is the whole sphere (91% of the surface); snow is 14 islands (`Planet.ISLANDS`, shared with
+  `tools/build_pond.py` and the texture painter): 8 carry the 16 trees (3,3,2,2,2,2,1,1), 6 are bare drifts. Each
+  island is a low dome of snow (0.3 m at the edge, ~0.5 m in the middle) whose edge tucks 6 cm under the ice, so the
+  ice runs right up to it. Under the ice a bed 0.7-1.7 m down in the open, shoaling to 0.18 m by the islands.
+  `Planet.inside_pond(p)` keeps its name (skater.gd uses it) but now means metres to the nearest island's edge,
+  positive on ice. The one-pond planet is retired: `tools/retired/build_pond_one_pond.py`,
+  `models/pond/retired/pond_one_pond.glb`, `blend/retired/pond_one_pond.blend`; the snowbanks went with it.
+- Frozen things in 22 compact patches across the open ice (weed, stones, leaves: `frozen_life_<k>`,
+  `frozen_stones_<k>`), the branch and the mitten near the start; ~31 fish in small groups (`PondFish`, seeded,
+  4.5 m or more out from islands). CPU penguins pick targets 6-20 m on from wherever they are (1 in 5 on a
+  snow island), so they wander the whole planet; they start round the player.
+- Phone cost: the ice shader now covers most of the screen, but its map lost five acos/atan pairs per pixel
+  (octahedral is a few abs and a divide), so a pixel is cheaper than before. The frozen patches and fish are not
+  drawn past 20 m from the camera, the trees past 32 m (`visibility_range_end`; the planet's curve hides them
+  anyway), so only the near side's things draw. Triangles: ice 20k, bed 5k, islands 12k, rocks 4.5k, frozen 27k
+  in all (a few k drawn at once). Textures: ice_marks 2048 RGBA (16 MB), trails target 2048 RGBA (16 MB), fog
+  1024 L8.
+- Alternatives: cutting the ice shell out under the islands (saves little: opaque snow hides it by depth),
+  one big frozen-things object (never culled), trees' low twins chosen by distance (two copies of every tree).
+
+### Decision: the stick works in every move (the user's calls above; Claude's how)
+- What: during takeoff, air, landing, turn-arounds, spins and hockey stops the stick pushes the velocity toward
+  where it points (`Skater._drift`): air and landings `air_accel` 4 m/s^2 (up to `air_speed` 4.5 m/s, or the
+  speed it had), turn-arounds `turn_accel` 9, spins and stops `spin_accel` 4 (a stop's slide is only steered,
+  never sped up). The facing turns with the path, on top of whatever turn the clip's root motion is doing, so a
+  jump lands and a turn-around ends facing the new way. Takeoff timing is unchanged (the user: the jump wasn't
+  late). Turn-arounds play 1.6x (`turn_rate`, ~0.4 s). Only the fall and getting up lock the stick.
+- One spin button: a press starts the turn-around at once; still held after `spin_hold` 0.2 s it becomes the
+  spin, which lasts while held (at least `spin_min` 0.25 s) and ends with the spin-out on release.
+- Checked with `tests/jump_probe.gd` (each move with the stick held to one side, then let go): single axel
+  bends 73 degrees, double 170, turn-around 43, spin 71, stop 136 against 90; let go, 0.
+- Like Mario's air control: weaker than on the ground, can curve and slow but not reverse at once.
+
+### Decision: the skating pose follows speed and turns (the user's call: like Liquid Metal; Claude's how)
+- From Liquid Metal (`LiquidMetal/scripts/mercury_model.gd`, `art/build_mercury.py`): "pump, then hold the
+  glide": quick strides while slow, long held ones at speed (its `hold` / `PUMP_RATE`); a deep speed-skater
+  crouch with the weight swung over the gliding foot and arms swinging back (its `run` clip); lean into turns;
+  every input eased (its `move_toward` / `exp` smoothing). Liquid Metal poses much in code; here, by the user's
+  rule, all of it is Blender clips blended by the tree, with code feeding parameters only.
+- Clips added: `stride_fast` (long pushes far out, deep crouch, flippers swinging behind; same 24-frame timing as
+  `stride` so they blend in step), `tuck`, `tuck_l`, `tuck_r` (the tucked glide near top speed).
+- Tree: coasting is a BlendSpace2D, lean x (carve_l/glide/carve_r) by tuck y (tuck_l/tuck/tuck_r); striding a
+  BlendSpace1D stride -> stride_fast by speed, time-scaled to the cadence (`cadence()`: `stride_quick` 1.4 a
+  second slow, `stride_slow` 0.75 near top); the push pulses in code run on the same phase (reset when the state
+  starts), so the pushes land with the feet. Backward the same lean and cadence on the back clips.
+- Lean comes from the turn's sideways pull, turn rate x speed (`lean_pull` 7 m/s^2 = full carve), not the stick;
+  the code's extra body roll the same. Tuck by speed from `tuck_from` 5 m/s. All eased (exp, 2.5-8 a second).
+- Waddle: the clips' own walking speeds are 0.66 and 1.20 m/s (longer steps, quicker cycles: 16 and 12 frames);
+  `w_rate` plays them at real speed / clip speed so the standing foot keeps pace with the ground (measured slide
+  0.23 m/s at 1 m/s, was ~1.3). Walking speeds lowered to 1.1 / 2.0 m/s (Claude's pick: penguin legs can't
+  plant faster without a frantic cadence).
+- Checked with `tests/anim_probe.gd` and a pose sheet of the new clips (`tools/look_skater.py`).
+
 ### Decision: the ice (Claude's pick)
 - What: the ice is a thin transparent shell (`ice_surface` in pond.glb) over real models of the bed and the frozen
   things. One shader (`shaders/ice.gdshader`) draws the shell: tint, transparency that rises at glancing angles,
-  a warm/cool sheen, and markings painted ONCE into `textures/ice/ice_marks.png` (R cracks, G bubbles, B frost at
-  the edge, A powder) read at three depths along the view ray (parallax layers) so bubbles hang just under the
-  surface and cracks sit deeper. On the sphere, depths go along the planet's normal and reads go through the pond's
-  own map (`Planet.ice_uv`). Skate scratches: a 512x512 L8 image the blades draw into, uploaded every 3 frames.
+  a warm/cool sheen, and markings painted ONCE into `textures/ice/ice_marks.png` (R cracks, G bubbles, B frost by
+  the islands' edges, A powder) read at three depths along the view ray (parallax layers) so bubbles hang just
+  under the surface and cracks sit deeper. Depths go along the planet's normal and every read goes through one map
+  of the whole sphere (`Planet.ice_uv`, below). The painter (`tools/make_ice_textures.gd`) places everything in
+  metres on the sphere and draws it into the map, reading noise in 3D, so the map's folds don't show.
+- The map (Claude's pick): an octahedral map, the sphere projected onto an octahedron and unfolded into one square
+  (+Y half the middle diamond, -Y half folded into the corners): ~3.8 cm a pixel at 2048, cells within ~2x of each
+  other in size, no poles to pinch, and cheap to compute (`Planet.ice_uv` / `uv_dir`, the same in the shader).
+  The usual way to put a whole sphere into one 2D texture (octahedral normal and probe maps); alternatives: a cube
+  map (six faces: the trails target would need six viewports), equirectangular (pinches at the poles, trig per
+  pixel).
+- No pure white on the ice (the user, 2026-12-19: "The ice should not have completely white spots"): the
+  cloudiest ice stays a translucent pale blue (`cloudy_alpha` 0.72, `milky_col` blue), frost is capped at 0.7,
+  bubbles and cracks are blue-white, every colour is clamped to `palest` (0.80, 0.90, 0.98), and the sun's glint is
+  softer (specular 0.45, roughness at least 0.12). Only the snow islands are white.
 - Why: real geometry under the ice gives true depth and parallax for free; layered parallax is the usual cheap ice
   interior (Unity's production ice sample, several UE breakdowns); colour and markings are in a texture, the shader
   only does what must be live (the user's rule).
@@ -132,10 +210,16 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   second camera, too costly for phones), parallax occlusion mapping (more reads).
 
 ### Decision: trails in the ice (Claude's pick, after the user's "proper trails ... that persist for a while")
-- What: `IceTrails`, a 1024x1024 2D SubViewport in the pond's own map (`Planet.ice_uv`, ~4 cm a pixel) that is
-  never cleared. Each frame it draws only the new pieces of line under every foot that is down on the ice
-  (additive), and every 0.25 s a full-screen subtract of 1/255 dims everything, so lines stay crisp, then fade
-  linearly (a normal stride line lasts ~30 s, a hockey stop longer). The ice shader reads it as `scratches`.
+- What: `IceTrails`, a 2048x2048 2D SubViewport in the ice's map of the whole planet (`Planet.ice_uv`, ~3.8 cm a
+  pixel) that is never cleared. Each frame it draws only the new pieces of line under every foot that is down on
+  the ice. Two channels: R where the ice was cut (never fades), G how fresh and deep (a stop digs in: wider and
+  stronger); every 0.25 s a full-screen subtract of 1/255 on G alone, so lines fade linearly (a stride ~20 s, a
+  stop ~60 s). The shader sharpens R into a clean edge (smoothstep) and takes the strength as G/R, so a line is
+  crisp even when the map is magnified on a big screen. Pieces are drawn over what is there (mix), not added:
+  added pieces doubled up where they joined and read as a string of beads (the user, 2026-12-19: "The skating
+  marks look like a bunch of little circles rather than a line"). Width is set in metres (2.5 cm + 3.5 cm by
+  strength, at least 1.3 px) and turned into pixels by the map's local scale; a piece across the map's fold is
+  dropped (the line restarts). The ice shader reads it as `scratches`.
   Feet are "down" from the foot bones' height in the clip playing (`Skater._feet_step`), so strides, C-cuts,
   spin circles and landings all draw what the feet really do, for every penguin (each its own pair of ids).
 - Why: the usual cheap way to persist marks over a big surface is a render texture the surface samples (snow
@@ -186,6 +270,7 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Test: `sh tools/arena_net_test.sh <scareathon-v3>/server` (two headless copies on `tools/dev_relay.mjs`: 10 PASS).
 
 ### Decision: planet, pond and props in one Blender build (Claude's pick, the pond fork)
+- Superseded 2026-12-19 by "ice all over, snow islands" (the same build script, rewritten; the one-pond version retired).
 - `tools/build_pond.py`: the planet's ground (whole sphere, no edge), the pond basin, the ice shell, low rideable
   snowbanks, rim rocks and the frozen props, all with vertex colours. Its outline formula is the same as
   `Planet.pond_angle`. Stylised fish built new rather than GameCommon's cutthroat trout (its own shader and a
