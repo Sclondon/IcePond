@@ -6,7 +6,8 @@ shader_type sky;
 // - Christmas constellations (data from scripts/space_sky.gd): bright twinkling stars at the
 //   figures' points joined by faint thin lines;
 // - three moons, painted once into textures/sky/moons.png, lit by the sun (phases);
-// - now and then a comet: glowing head, curved dust tail, straight blue ion tail away from the sun.
+// - two great comets fixed in the sky: glowing head, long curved dust tail, straight blue ion tail
+//   away from the sun.
 // The light the shader calls LIGHT0 is the sun (the fill light is kept out of the sky).
 
 uniform vec3 deep : source_color = vec3(0.02, 0.02, 0.08);
@@ -42,10 +43,8 @@ uniform vec3 moon_bx[3];
 uniform vec3 moon_by[3];
 uniform vec3 moon_bz[3];
 
-// Comet: head direction, its motion across the sky, how faded in (0 = none).
-uniform vec3 comet_head = vec3(0.0, 1.0, 0.0);
-uniform vec3 comet_vel = vec3(1.0, 0.0, 0.0);
-uniform float comet_fade = 0.0;
+// Great comets: two, fixed in the sky on opposite sides (xyz head direction, w dust-tail bend).
+uniform vec4 comet[2];
 
 
 float hash(vec3 p) {
@@ -208,41 +207,46 @@ vec4 moon_at(int i, vec3 d, vec3 L, vec3 behind) {
 	return vec4(col, edge);
 }
 
-vec3 comet(vec3 d, vec3 L) {
-	float ch = dot(d, comet_head);
-	if (ch < 0.9) {
+// A great comet (comet[k]: head direction xyz, w = which way and how much its dust tail bends).
+// Spans tens of degrees: a bright head in a glowing coma, a long wide curved dust tail with faint
+// striae, and a straight narrow blue ion tail, both pointing away from the sun.
+vec3 great_comet(vec3 d, vec3 L, vec4 cm) {
+	vec3 head = cm.xyz;
+	float ch = dot(d, head);
+	if (ch < 0.62) {
 		return vec3(0.0);
 	}
-	vec3 ion = -(L - dot(L, comet_head) * comet_head);
-	if (dot(ion, ion) < 1e-4) {
-		ion = -comet_vel;
-	}
-	vec3 e1 = normalize(ion);
-	vec3 e2 = cross(comet_head, e1);
+	vec3 e1 = normalize(-(L - dot(L, head) * head) + vec3(1e-4, 0.0, 0.0));
+	vec3 e2 = cross(head, e1);
 	vec2 p = vec2(dot(d, e1), dot(d, e2)) / ch;
-	// The dust lags behind the comet's path, so its tail curves away from where it is going.
-	float lag = -clamp(dot(comet_vel, e2) * 3.0, -1.0, 1.0);
 	float r = length(p);
 	vec3 col = vec3(0.0);
-	col += vec3(0.85, 0.95, 1.0) * (exp(-r * r / 0.000012) * 2.2 + exp(-r / 0.009) * 0.45);
-	col += vec3(0.45, 0.80, 0.85) * exp(-r / 0.03) * 0.10;
+	// Nucleus and coma.
+	col += vec3(0.95, 1.0, 1.0) * (exp(-r * r / 0.00003) * 2.5 + exp(-r / 0.012) * 0.9);
+	col += vec3(0.55, 0.90, 0.85) * exp(-r / 0.04) * 0.22;
 	float x = p.x;
 	if (x > 0.0) {
-		// Ion tail: straight, narrow, blue, with streaks running out along it.
-		float w = 0.0025 + x * 0.045;
+		float grow = smoothstep(0.0, 0.03, x);
+		// Ion tail: straight, narrow, blue, thin streaks running along it, slowly shifting.
+		float w = 0.006 + x * 0.05;
 		float across = p.y / w;
-		float streak = 0.65 + 0.35 * sin(across * 7.0 + x * 30.0 - TIME * 1.5);
-		float ion_i = exp(-across * across) * exp(-x / 0.20) * smoothstep(0.0, 0.015, x) * streak;
-		col += vec3(0.30, 0.55, 1.0) * ion_i * 0.9;
-		// Dust tail: wider, warm white, curving off to one side.
-		float yc = lag * 1.8 * x * x;
-		float wd = 0.004 + x * 0.16;
+		float streak = 0.6 + 0.4 * sin(across * 6.0 + x * 9.0 - TIME * 0.15)
+			* sin(across * 2.3 - x * 4.0 + TIME * 0.07);
+		float ion = exp(-across * across) * exp(-x / 0.45) * grow * streak;
+		col += vec3(0.30, 0.55, 1.0) * ion * 0.85;
+		// Dust tail: wide, warm white, curving off to one side, brightest along its leading edge,
+		// with faint striae fanning out.
+		float yc = cm.w * 0.55 * x * x;
+		float wd = 0.012 + x * 0.30;
 		float ad = (p.y - yc) / wd;
-		float dust = exp(-ad * ad) * exp(-x / 0.12) * smoothstep(0.0, 0.01, x);
-		dust *= 1.0 - 0.35 * exp(-abs(ad) * 1.5) * smoothstep(0.02, 0.1, x);
-		col += vec3(1.0, 0.88, 0.68) * dust * 0.6;
+		float edge = exp(-pow(ad - 0.35 * sign(cm.w), 2.0) * 6.0) * 0.5;
+		float body = exp(-ad * ad * 1.6);
+		float striae = 0.85 + 0.15 * sin(ad * 9.0 + x * 3.0);
+		float dust = (body + edge) * exp(-x / 0.32) * grow * striae;
+		col += vec3(1.0, 0.88, 0.66) * dust * 0.55;
 	}
-	return col * comet_fade;
+	// Fade the outer reach so the cut-off circle never shows.
+	return col * smoothstep(0.62, 0.72, ch);
 }
 
 void sky() {
@@ -270,7 +274,7 @@ void sky() {
 			col = mix(col, m.rgb, m.a);
 		}
 		col += lights;
-		col += comet(d, L);
+		col += great_comet(d, L, comet[0]) + great_comet(d, L, comet[1]);
 		float ay = abs(d.y);
 		if (ay > sin(aurora_lat - 0.06)) {
 			float el = asin(min(ay, 1.0));

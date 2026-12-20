@@ -1,6 +1,6 @@
 extends SceneTree
 ## Pictures of the sky from the planet: the aurora and a constellation over the horizon, the
-## moons, a comet, the constellations over the poles.
+## moons, the two great comets, the constellations over the poles.
 ## "$G" --path . --audio-driver Dummy --position 400,1500 --resolution 800x800 -s res://tests/sky_look.gd -- --out=<dir>
 
 var out := "user://sky_look"
@@ -42,9 +42,13 @@ func _process(_delta: float) -> bool:
 		cam.global_position = top
 		cam.look_at(top + horizon * 10.0 + Vector3.UP * 3.0, Vector3.UP)
 		cam.make_current()
-		space.comet_now()
-		var h: Vector3 = space.material.get_shader_parameter(&"comet_head")
-		shots.append(["comet", h * 24.0, h * 34.0, Vector3.UP if absf(h.y) < 0.9 else Vector3.RIGHT])
+		var sun := Vector3(30, 22, 18).normalized()
+		var cs: Array = space.material.get_shader_parameter(&"comet")
+		for i in cs.size():
+			var h := Vector3(cs[i].x, cs[i].y, cs[i].z)
+			var tail := -(sun - h * h.dot(sun)).normalized()
+			var aim := (h + tail * 0.35).normalized()
+			shots.append(["comet_%d" % i, aim * 24.0, aim * 34.0, Vector3.UP])
 	if frame > 10 and (frame - 10) % 6 == 0:
 		var k := (frame - 10) / 6 - 1
 		if k >= 0 and k < shots.size():

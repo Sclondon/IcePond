@@ -541,7 +541,7 @@ christmasy stuff".
 - What: everything in the ONE sky shader `shaders/space_sky.gdshader` (no new shader, no meshes), driven by
   `scripts/space_sky.gd` (`SpaceSky`, a Node that builds the `Sky`; main.gd adds it). Drawn in this order: the
   old violet night, nebula clouds, sun glow and twinkling stars; the constellations; three moons (they hide the
-  stars behind them); a comet; the aurora on top.
+  stars behind them); two great comets; the aurora on top.
 - Aurora: two auroral ovals, one round each pole of the sky (+Y and -Y), so it shows from the top, bottom and
   sides of the planet. Each is 3 layers (2 on phones/mobile web: `aurora_layers`) of curtains in the oval's own
   azimuth/elevation: a lower edge that wanders and waves round the ring (whole-number sine frequencies so it joins
@@ -561,12 +561,18 @@ christmasy stuff".
   reads the texture in the moon's own turning frame. `SpaceSky.MOON_ORBITS`: sizes 0.085/0.048/0.030 rad, orbits
   of 15/10/7 minutes on tilted axes, each turning on itself. Atlas's real LROC moon photo was looked at for reuse;
   painted ones keep the three matching and the file small (GameCommon weather's moon is a flat disc).
-- Comets: one at a time; the first 8-16 s in, then a gap of 25-60 s. Each starts a little above the middle of
-  what the camera sees, crosses sideways along a great circle at 0.45-0.75 degrees a second for 45-60 s, fading
-  in over 7 s and out over 9 s. Head: a bright nucleus and a soft coma. Ion tail: straight, narrow, blue,
-  streaked, always pointing away from the sun (the sun's direction projected onto the sky round the head). Dust
-  tail: wider, warm white, curving away from the way the comet moves (dust lags its orbit). `SpaceSky.comet_now()`
-  shows one at once (pictures).
+- Great comets (the user, 2026-12-20, after the first version: "Theres no comet in the sky?", then "I said a comet
+  not a shooting star"): two permanent great comets, like Hale-Bopp or McNaught in photos, fixed in the sky on
+  opposite sides (`SpaceSky.COMETS`: azimuth 118 / 298, elevation 10 / 4 degrees) so one is up from anywhere on
+  the planetoids, drifting a degree every few minutes. Heads about 90 degrees from the sun (clear of its glare),
+  below the aurora band. Each spans about 40 degrees: a bright nucleus in a glowing coma, a long wide warm dust tail
+  curving to one side with a brighter leading edge and faint striae, and a straight narrow blue ion tail with slow
+  streaks, both pointing away from the sun (the sun's direction projected onto the sky round the head). A pixel
+  only works on a comet within ~51 degrees of its head. If the sun is moved in main.gd, recheck COMETS.
+  Retired: the first version's timed comets (one every 25-60 s, crossing at ~0.6 degrees a second). They were
+  placed relative to the camera when they began, just above the horizon (the camera looks ~30 degrees down and the
+  small planet's horizon dips ~33), so turning or skating on soon took them out of view; and moving, they read as
+  shooting stars.
 - Constellations: 8 figures (`SpaceSky.FIGURES`, strokes of points; `PLACES` says where): penguin, Christmas
   tree, bauble, five-point star round the sky's equator (seen from the planet's sides, upright for +Y); candy cane
   and snowflake over the +Y pole, present and mitten over -Y (upright seen from under their pole). Every stroke
@@ -577,7 +583,7 @@ christmasy stuff".
 - The sky's light map (radiance) is not used (ambient is a colour, reflections off): `radiance_size` 32 and the
   shader returns only the plain background in the cubemap pass, so the live parts cost nothing there.
 - Checked by: `tests/sky_look.gd` (pictures from the planet: horizon with aurora and the penguin, the tree side,
-  over the north pole, each moon, a comet). Not yet: a browser build (shader compile time of the bigger sky
+  over the north pole, each moon, each great comet). Not yet: a browser build (shader compile time of the bigger sky
   shader on WebGL) and frame rate on a phone.
 - Rough: the aurora is mostly rays with little continuous sheet, and its folds only brighten rather than curl back
-  on themselves; the comet can start near the sun's glow, where its head is washed out.
+  on themselves; a moon can pass in front of a comet's tail (moons are drawn behind the comets' light, so it reads oddly for a minute).
