@@ -1,20 +1,23 @@
 shader_type sky;
-// Space round the planetoid, all in this one shader (CLAUDE.md, "Decision: the sky"):
-// - a deep blue-violet night with soft clouds of colour and twinkling stars;
+// Space round the planetoid (CLAUDE.md, "Decision: the sky"). The still sky is painted ONCE into
+// two panoramas by tools/make_sky_texture.gd: sky_color (the violet night, clouds of colour, the
+// two great comets' comae and tails) and sky_stars (the Christmas constellations as a grey mask:
+// lines up to LINE_TOP, stars above STAR_FROM). Here only what moves or must be brighter than a
+// texture holds, with no loops over the screen but the aurora's 2-3 layers inside its band:
+// - the fine star field, twinkling (two hashed cells);
+// - the constellations' stars twinkling, each its own rate and warm or cool tint;
+// - the comets' bright heads and the sun's glow;
 // - two auroral ovals, one round each pole of the sky: tall folded curtains of fine rays, green at
-//   the lower edge to red and violet at the top, drifting, with pulses of light running along them;
-// - Christmas constellations (data from scripts/space_sky.gd): bright twinkling stars at the
-//   figures' points joined by faint thin lines;
-// - three moons, painted once into textures/sky/moons.png, lit by the sun (phases);
-// - now and then a comet: glowing head, curved dust tail, straight blue ion tail away from the sun.
+//   the lower edge to red and violet at the top, drifting, with pulses of light running along them.
+// The moons are not drawn here: they are spheres out in space (scripts/space_sky.gd).
 // The light the shader calls LIGHT0 is the sun (the fill light is kept out of the sky).
 
-uniform vec3 deep : source_color = vec3(0.02, 0.02, 0.08);
-uniform vec3 mid : source_color = vec3(0.08, 0.06, 0.22);
-uniform vec3 cloud_a : source_color = vec3(0.35, 0.16, 0.48);
-uniform vec3 cloud_b : source_color = vec3(0.08, 0.30, 0.45);
+uniform sampler2D sky_color : source_color, filter_linear, repeat_enable;
+uniform sampler2D sky_stars : filter_linear, repeat_enable;
 uniform vec3 glow : source_color = vec3(1.0, 0.62, 0.38);
 uniform float star_amount : hint_range(0.0, 1.0) = 0.6;
+// The comets' heads (xyz; w is the painter's tail bend).
+uniform vec4 comet[2];
 
 // Aurora
 uniform int aurora_layers = 3;
@@ -24,28 +27,8 @@ uniform vec3 aurora_green : source_color = vec3(0.25, 1.0, 0.55);
 uniform vec3 aurora_red : source_color = vec3(0.85, 0.18, 0.38);
 uniform vec3 aurora_violet : source_color = vec3(0.45, 0.20, 0.85);
 
-// Constellations: figure k's middle (xyz; w = cos of how far its stars reach), its right and up
-// directions, and which stars and lines are its own (start, end, start, end). Stars are x, y on
-// the figure's plane and a brightness; lines are two x, y points.
-uniform int con_count = 0;
-uniform vec4 con_center[8];
-uniform vec3 con_right[8];
-uniform vec3 con_up[8];
-uniform vec4 con_range[8];
-uniform vec3 con_star[128];
-uniform vec4 con_seg[128];
-
-// Moons: direction (xyz) and radius in radians (w); each its own turning frame (three rows).
-uniform sampler2D moon_tex : source_color, filter_linear, repeat_enable;
-uniform vec4 moon[3];
-uniform vec3 moon_bx[3];
-uniform vec3 moon_by[3];
-uniform vec3 moon_bz[3];
-
-// Comet: head direction, its motion across the sky, how faded in (0 = none).
-uniform vec3 comet_head = vec3(0.0, 1.0, 0.0);
-uniform vec3 comet_vel = vec3(1.0, 0.0, 0.0);
-uniform float comet_fade = 0.0;
+const float LINE_TOP = 0.28;
+const float STAR_FROM = 0.32;
 
 
 float hash(vec3 p) {
@@ -134,124 +117,21 @@ vec3 aurora(float el, float az, float hemi) {
 	return acc * aurora_strength;
 }
 
-float seg_dist(vec2 p, vec2 a, vec2 b) {
-	vec2 pa = p - a;
-	vec2 ba = b - a;
-	float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
-	return length(pa - ba * h);
-}
-
-vec3 constellations(vec3 d) {
-	vec3 acc = vec3(0.0);
-	for (int k = 0; k < con_count; k++) {
-		float c = dot(d, con_center[k].xyz);
-		if (c < con_center[k].w) {
-			continue;
-		}
-		vec2 p = vec2(dot(d, con_right[k]), dot(d, con_up[k])) / c;
-		vec4 rg = con_range[k];
-		float near = 1.0;
-		for (int i = int(rg.x); i < int(rg.y); i++) {
-			vec3 s = con_star[i];
-			float r = length(p - s.xy);
-			near = min(near, r);
-			float h = fract(float(i) * 0.6180339);
-			float tw = 0.6 + 0.4 * sin(TIME * (1.1 + h * 2.3) + h * 37.0);
-			tw *= 0.85 + 0.15 * sin(TIME * (5.0 + h * 4.0) + h * 11.0);
-			vec3 sc = mix(vec3(1.0, 0.92, 0.78), vec3(0.80, 0.90, 1.0), h);
-			float core = smoothstep(0.0028, 0.0008, r);
-			float halo = exp(-r * 260.0) * 0.35;
-			acc += sc * s.z * tw * (core * 1.6 + halo);
-		}
-		float lines = 0.0;
-		for (int i = int(rg.z); i < int(rg.w); i++) {
-			vec4 sg = con_seg[i];
-			float dl = seg_dist(p, sg.xy, sg.zw);
-			lines = max(lines, smoothstep(0.0013, 0.0003, dl));
-		}
-		// Lines stop short of the stars, as on a star chart.
-		lines *= smoothstep(0.004, 0.008, near);
-		acc += vec3(0.55, 0.70, 1.0) * lines * 0.16;
-	}
-	return acc;
-}
-
-// Moon i, if d falls on it: rgb lit colour, a = covers (1 on the disc).
-vec4 moon_at(int i, vec3 d, vec3 L, vec3 behind) {
-	vec3 mc = moon[i].xyz;
-	float rad = moon[i].w;
-	float c = dot(d, mc);
-	if (c < cos(rad * 1.05)) {
-		return vec4(0.0);
-	}
-	vec3 ax = abs(mc.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-	vec3 r = normalize(cross(ax, mc));
-	vec3 u = cross(mc, r);
-	vec2 q = vec2(dot(d, r), dot(d, u)) / (c * tan(rad));
-	float qq = dot(q, q);
-	float edge = smoothstep(1.0, 1.0 - 0.0025 / rad, sqrt(qq));
-	if (edge <= 0.0) {
-		return vec4(0.0);
-	}
-	vec3 n = r * q.x + u * q.y - mc * sqrt(max(1.0 - qq, 0.0));
-	// The texture in the moon's own turning frame.
-	vec3 b = vec3(dot(n, moon_bx[i]), dot(n, moon_by[i]), dot(n, moon_bz[i]));
-	float lon = atan(b.z, b.x) / TAU + 0.5;
-	float lat = 0.5 - asin(clamp(b.y, -1.0, 1.0)) / 3.14159265;
-	float v = (float(i) + clamp(lat, 0.004, 0.996)) / 3.0;
-	vec3 alb = texture(moon_tex, vec2(lon, v)).rgb;
-	float lam = dot(n, L);
-	float day = smoothstep(-0.04, 0.22, lam) * (0.35 + 0.65 * max(lam, 0.0));
-	vec3 col = alb * (vec3(1.0, 0.95, 0.88) * day * 1.15 + vec3(0.05, 0.055, 0.08));
-	// The night side is dark rock against the sky, not a hole: a little of the sky shows through.
-	col += behind * 0.3 * (1.0 - min(day, 1.0));
-	return vec4(col, edge);
-}
-
-vec3 comet(vec3 d, vec3 L) {
-	float ch = dot(d, comet_head);
-	if (ch < 0.9) {
+// A comet's head: a bright nucleus in a small glow (its coma and tails are painted).
+vec3 comet_head(vec3 d, vec3 head) {
+	float c = dot(d, head);
+	if (c < 0.995) {
 		return vec3(0.0);
 	}
-	vec3 ion = -(L - dot(L, comet_head) * comet_head);
-	if (dot(ion, ion) < 1e-4) {
-		ion = -comet_vel;
-	}
-	vec3 e1 = normalize(ion);
-	vec3 e2 = cross(comet_head, e1);
-	vec2 p = vec2(dot(d, e1), dot(d, e2)) / ch;
-	// The dust lags behind the comet's path, so its tail curves away from where it is going.
-	float lag = -clamp(dot(comet_vel, e2) * 3.0, -1.0, 1.0);
-	float r = length(p);
-	vec3 col = vec3(0.0);
-	col += vec3(0.85, 0.95, 1.0) * (exp(-r * r / 0.000012) * 2.2 + exp(-r / 0.009) * 0.45);
-	col += vec3(0.45, 0.80, 0.85) * exp(-r / 0.03) * 0.10;
-	float x = p.x;
-	if (x > 0.0) {
-		// Ion tail: straight, narrow, blue, with streaks running out along it.
-		float w = 0.0025 + x * 0.045;
-		float across = p.y / w;
-		float streak = 0.65 + 0.35 * sin(across * 7.0 + x * 30.0 - TIME * 1.5);
-		float ion_i = exp(-across * across) * exp(-x / 0.20) * smoothstep(0.0, 0.015, x) * streak;
-		col += vec3(0.30, 0.55, 1.0) * ion_i * 0.9;
-		// Dust tail: wider, warm white, curving off to one side.
-		float yc = lag * 1.8 * x * x;
-		float wd = 0.004 + x * 0.16;
-		float ad = (p.y - yc) / wd;
-		float dust = exp(-ad * ad) * exp(-x / 0.12) * smoothstep(0.0, 0.01, x);
-		dust *= 1.0 - 0.35 * exp(-abs(ad) * 1.5) * smoothstep(0.02, 0.1, x);
-		col += vec3(1.0, 0.88, 0.68) * dust * 0.6;
-	}
-	return col * comet_fade;
+	float r2 = max(2.0 - 2.0 * c, 0.0);      // squared distance on the sky, near enough
+	return vec3(0.95, 1.0, 1.0) * (exp(-r2 / 0.00003) * 2.5 + exp(-sqrt(r2) / 0.012) * 0.3);
 }
 
 void sky() {
 	vec3 d = EYEDIR;
-	vec3 col = mix(mid, deep, smoothstep(-0.2, 0.9, d.y));
-	float c1 = sin(d.x * 3.1 + sin(d.z * 2.3 + d.y * 1.7) * 1.6) * sin(d.y * 2.7 + d.z * 1.9);
-	float c2 = sin(d.z * 3.7 - sin(d.x * 2.1) * 1.4) * sin(d.x * 2.2 - d.y * 3.3);
-	col += cloud_a * smoothstep(0.2, 0.95, c1) * 0.55;
-	col += cloud_b * smoothstep(0.25, 0.95, c2) * 0.5;
+	float az = atan(d.z, d.x);
+	vec2 uv = vec2(az / TAU + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);
+	vec3 col = texture(sky_color, uv).rgb;
 	vec3 L = normalize(LIGHT0_DIRECTION);
 	// a warm glow round the sun's side
 	float sun = max(dot(d, L), 0.0);
@@ -260,22 +140,23 @@ void sky() {
 		// Nothing reads the sky's light (ambient is a colour, reflections are off): keep it cheap.
 		COLOR = col;
 	} else {
-		vec3 lights = vec3(0.95, 0.95, 1.0)
+		col += vec3(0.95, 0.95, 1.0)
 			* (stars(d, 160.0, 0.06 * star_amount) + stars(d, 70.0, 0.025 * star_amount) * 1.4);
-		lights += constellations(d);
-		// Moons hide the stars behind them.
-		for (int i = 0; i < 3; i++) {
-			vec4 m = moon_at(i, d, L, col);
-			lights *= 1.0 - m.a;
-			col = mix(col, m.rgb, m.a);
+		// The constellations: stars twinkle (each by its own cell of the sky), lines stay faint.
+		float m = texture(sky_stars, uv).r;
+		if (m > 0.004) {
+			float h = hash(floor(d * 90.0));
+			float tw = 0.6 + 0.4 * sin(TIME * (1.1 + h * 2.3) + h * 37.0);
+			tw *= 0.85 + 0.15 * sin(TIME * (5.0 + h * 4.0) + h * 11.0);
+			vec3 sc = mix(vec3(1.0, 0.92, 0.78), vec3(0.80, 0.90, 1.0), h);
+			float star = clamp((m - STAR_FROM) / (1.0 - STAR_FROM), 0.0, 1.0);
+			float line = m < STAR_FROM ? min(m / LINE_TOP, 1.0) : 0.0;
+			col += sc * tw * star * star * 1.8 + vec3(0.55, 0.70, 1.0) * line * 0.09;
 		}
-		col += lights;
-		col += comet(d, L);
+		col += comet_head(d, comet[0].xyz) + comet_head(d, comet[1].xyz);
 		float ay = abs(d.y);
 		if (ay > sin(aurora_lat - 0.06)) {
-			float el = asin(min(ay, 1.0));
-			float az = atan(d.z, d.x);
-			col += aurora(el, az, step(d.y, 0.0));
+			col += aurora(asin(min(ay, 1.0)), az, step(d.y, 0.0));
 		}
 		COLOR = col;
 	}

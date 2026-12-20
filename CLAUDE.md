@@ -556,10 +556,25 @@ looking and animated" and "there should be constellations in the shape of pengui
 christmasy stuff".
 
 ### Decision: the sky (Claude's pick of how)
-- What: everything in the ONE sky shader `shaders/space_sky.gdshader` (no new shader, no meshes), driven by
-  `scripts/space_sky.gd` (`SpaceSky`, a Node that builds the `Sky`; main.gd adds it). Drawn in this order: the
-  old violet night, nebula clouds, sun glow and twinkling stars; the constellations; three moons (they hide the
-  stars behind them); two great comets; the aurora on top.
+- What (rebuilt 2026-12-20, see "The crash" below): the still sky is painted ONCE into two panoramas
+  (azimuth across, elevation down) by `tools/make_sky_texture.gd` on the GPU with `tools/sky_paint.gdshader`:
+  `textures/sky/sky_color.png` 2048x1024 (the violet night, nebula clouds, the two great comets' comae and tails;
+  `sky_color_half.png` 1024x512 on phones) and `sky_stars.png` 4096x2048 grey (the constellations: faint lines
+  up to 0.28, stars above 0.32). The one sky shader `shaders/space_sky.gdshader` reads them and adds only what
+  moves or is brighter than a texture holds: the fine star field twinkling (two hashed cells), the constellation
+  stars twinkling (rate and tint from their cell of the sky), the comets' heads, the sun's glow, the aurora.
+  No loops over the screen but the aurora's layers inside its band. Rerun the painter after changing
+  `SpaceSky.FIGURES`, `PLACES`, `COMETS` or `SUN_DIR` (the sun in main.gd).
+- The moons are not in the sky (the user, 2026-12-20: "The moons should just be floating spheres I feel like the
+  Sky shouldnt be drawing them"): three spheres (`SphereMesh`, a standard lit material, ambient off so the night
+  side is dark: real phases from the sun) `MOON_DISTANCE` 700 m out, far past the planetoids (~90 m) and the
+  launch stars' flights, sized to the same angles as before, orbiting and turning as before (`SpaceSky.moons`).
+- The crash (2026-12-20): the user: "It just crashes now" (Chrome on iPhone, in Wayside Station: the page was
+  killed), then "it was clearly the sky changes right because it was working before that". The great-comet
+  shader was taken out at once (build bef25e1), then the sky rebuilt as above. Measured (`tests/sky_cost.gd`, only
+  the sky, 2400x2400, desktop GPU): the 3387cda sky 0.50 ms, the great-comet sky 0.53 ms, the painted sky 0.42 ms;
+  memory was the same before and after the comet push. So nothing here proves the comets were the cause; the
+  painted sky is cheaper either way. Phones also got the memory cuts in "Decision: memory on phones".
 - Aurora: two auroral ovals, one round each pole of the sky (+Y and -Y), so it shows from the top, bottom and
   sides of the planet. Each is 3 layers (2 on phones/mobile web: `aurora_layers`) of curtains in the oval's own
   azimuth/elevation: a lower edge that wanders and waves round the ring (whole-number sine frequencies so it joins
@@ -572,28 +587,18 @@ christmasy stuff".
 - Alternatives looked at: a raymarch through stacked noise planes (nimitz's Shadertoy "Auroras", godotshaders'
   volumetric aurora: 30-50 steps a pixel, too dear on phones and built for a flat ground under the sky); a painted
   aurora texture on a cylinder (no live rays or pulses, a mesh and a shader of its own).
-- Moons: three, painted ONCE into `textures/sky/moons.png` by `tools/make_moon_textures.gd` (three 512x256 rows,
-  longitude by latitude): a big pale grey one with dark seas and rayed craters, a small rust one with dusty bands,
-  a tiny icy blue-green one with brown cracks. The shader draws each as a lit sphere (normal from the disc,
-  Lambert from the sun, so phases are real; the night side shows a little sky through it, not a black hole) and
-  reads the texture in the moon's own turning frame. `SpaceSky.MOON_ORBITS`: sizes 0.085/0.048/0.030 rad, orbits
-  of 15/10/7 minutes on tilted axes, each turning on itself. Atlas's real LROC moon photo was looked at for reuse;
-  painted ones keep the three matching and the file small (GameCommon weather's moon is a flat disc).
-- 2026-12-20: the great comets below are taken out again; the sky is back to the timed comets of build 3387cda.
-  The user, after the live game was killed on their iPhone (Chrome, in Wayside Station): "it was clearly the
-  sky changes right because it was working before that". Not settled by measurement: memory was the same
-  before and after the comet push, so the likeliest cause is the sky shader itself on iOS (its per-pixel cost
-  over the whole screen, or its compile). Next (approved by the coordinator for the user): paint the still sky
-  (stars, nebula, constellations, the comets) once into a texture; the shader keeps only the aurora, twinkle
-  and moons.
-- Great comets (retired 2026-12-20, see above; the user, after the first version: "Theres no comet in the sky?", then "I said a comet
+- Moons' texture: painted ONCE into `textures/sky/moons.png` by `tools/make_moon_textures.gd` (three 512x256 rows,
+  longitude by latitude, one per moon): a big pale grey one with dark seas and rayed craters, a small rust one with
+  dusty bands, a tiny icy blue-green one with brown cracks. `SpaceSky.MOON_ORBITS`: sizes 0.085/0.048/0.030 rad,
+  orbits of 15/10/7 minutes on tilted axes, each turning on itself.
+- Great comets (the user, after the first version: "Theres no comet in the sky?", then "I said a comet
   not a shooting star"): two permanent great comets, like Hale-Bopp or McNaught in photos, fixed in the sky on
   opposite sides (`SpaceSky.COMETS`: azimuth 118 / 298, elevation 10 / 4 degrees) so one is up from anywhere on
-  the planetoids, drifting a degree every few minutes. Heads about 90 degrees from the sun (clear of its glare),
+  the planetoids (painted, so fixed). Heads about 90 degrees from the sun (clear of its glare),
   below the aurora band. Each spans about 40 degrees: a bright nucleus in a glowing coma, a long wide warm dust tail
   curving to one side with a brighter leading edge and faint striae, and a straight narrow blue ion tail with slow
-  streaks, both pointing away from the sun (the sun's direction projected onto the sky round the head). A pixel
-  only works on a comet within ~51 degrees of its head. If the sun is moved in main.gd, recheck COMETS.
+  streaks, both pointing away from the sun (the sun's direction projected onto the sky round the head). If the
+  sun is moved in main.gd, recheck COMETS and repaint.
   Retired: the first version's timed comets (one every 25-60 s, crossing at ~0.6 degrees a second). They were
   placed relative to the camera when they began, just above the horizon (the camera looks ~30 degrees down and the
   small planet's horizon dips ~33), so turning or skating on soon took them out of view; and moving, they read as
@@ -602,13 +607,12 @@ christmasy stuff".
   tree, bauble, five-point star round the sky's equator (seen from the planet's sides, upright for +Y); candy cane
   and snowflake over the +Y pole, present and mitten over -Y (upright seen from under their pole). Every stroke
   point is a brighter twinkling star (each its own rate and warm/cool tint); lines are faint, about a pixel wide
-  and stop short of the stars like a star chart; no labels. Sent once as uniform arrays (stars and lines in each
-  figure's own plane, at most 128 of each, about 110 used); a pixel only loops a figure's stars and lines when it
-  is inside that figure's circle. Kept out of the aurora's band (about 20-45 degrees above and below the sky's equator).
+  and stop short of the stars like a star chart; no labels. Painted into sky_stars.png (lines are a little softer
+  than when they were worked out per pixel). Kept out of the aurora's band (about 20-45 degrees above and below the sky's equator).
 - The sky's light map (radiance) is not used (ambient is a colour, reflections off): `radiance_size` 32 and the
   shader returns only the plain background in the cubemap pass, so the live parts cost nothing there.
 - Checked by: `tests/sky_look.gd` (pictures from the planet: horizon with aurora and the penguin, the tree side,
-  over the north pole, each moon, each great comet). Not yet: a browser build (shader compile time of the bigger sky
-  shader on WebGL) and frame rate on a phone.
+  over the north pole, each moon, each great comet); `tests/sky_cost.gd` (the sky's draw time). Not yet: a real
+  iPhone (only the user can).
 - Rough: the aurora is mostly rays with little continuous sheet, and its folds only brighten rather than curl back
-  on themselves; a moon can pass in front of a comet's tail (moons are drawn behind the comets' light, so it reads oddly for a minute).
+  on themselves.

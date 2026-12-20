@@ -19,7 +19,7 @@ func _init() -> void:
 	root.add_child(main)
 	cam = Camera3D.new()
 	cam.fov = 70.0
-	cam.far = 500.0
+	cam.far = 2000.0
 	root.add_child(cam)
 
 
@@ -34,9 +34,8 @@ func _process(_delta: float) -> bool:
 			["tree_side", top, top + Vector3(cos(deg_to_rad(165.0)), 0.15, sin(deg_to_rad(165.0))) * 10.0 + Vector3.UP * 2.0, Vector3.UP],
 			["north", Vector3(0.3, 1, 0).normalized() * 24.0, Vector3(0.3, 1, 0).normalized() * 24.0 + Vector3(0.15, 1, 0.1) * 10.0, Vector3.RIGHT],
 		]
-		var m: Array = space.material.get_shader_parameter(&"moon")
 		for i in 3:
-			var md := Vector3(m[i].x, m[i].y, m[i].z)
+			var md := space.moon_dir(i)
 			var pos := md * 24.0
 			shots.append(["moon_%d" % i, pos, pos + md * 10.0, Vector3.UP if absf(md.y) < 0.9 else Vector3.RIGHT])
 		cam.global_position = top

@@ -1,13 +1,22 @@
 class_name SpaceSky
 extends Node
-## The sky round the planet: builds the Sky (one shader, shaders/space_sky.gdshader) and keeps it
-## moving: the moons drift and turn, now and then a comet crosses. The constellations' stars and
-## lines are sent to the shader once. CLAUDE.md, "Decision: the sky".
+## The sky round the planet (CLAUDE.md, "Decision: the sky"). The still parts are painted ONCE into
+## two panoramas by tools/make_sky_texture.gd (the violet night, clouds of colour and the two great
+## comets in textures/sky/sky_color.png; the constellations as a grey mask in sky_stars.png). The
+## sky shader reads them and adds only what moves: the fine star field and the constellations'
+## twinkle, the comets' bright heads, the sun's glow and the aurora. The moons are not in the sky:
+## three lit spheres out in space beyond the planetoids, orbiting and turning (made here).
 ##
 ## main.gd: `var space := SpaceSky.new(); add_child(space); env.sky = space.sky`
 
 const SHADER := preload("res://shaders/space_sky.gdshader")
 const MOONS := preload("res://textures/sky/moons.png")
+const SKY_COLOR := "res://textures/sky/sky_color.png"
+const SKY_COLOR_HALF := "res://textures/sky/sky_color_half.png"      # phones
+const SKY_STARS := "res://textures/sky/sky_stars.png"
+## Where the sun is (main.gd's sun stands at (30, 22, 18) looking at the centre). Repaint the sky if
+## it moves: the comets' tails point away from it.
+const SUN_DIR := Vector3(30.0, 22.0, 18.0)
 
 ## Christmas figures, each a list of strokes (points in -1..1, up is +y). Every stroke's points
 ## become stars, joined by lines; "dots" are extra stars with no lines.
@@ -87,121 +96,105 @@ const PLACES := [
 	["mitten", 280.0, -70.0, 0.17],
 ]
 
-## The moons: radius (radians), orbit axis tilt (degrees), orbit start (degrees), a full orbit
-## (seconds), its own turn (seconds).
+## The two great comets, fixed in the sky on opposite sides (so one is up from anywhere on the
+## planetoids): azimuth round the sky's +Y and elevation of the head (degrees), and how far and which
+## way the dust tail bends. Heads sit about 90 degrees from the sun (clear of its glare), between the
+## equator's constellations and below the aurora's band; tails point away from the sun.
+const COMETS := [
+	[118.0, 10.0, 1.0],
+	[298.0, 4.0, -1.0],
+]
+
+## The moons: radius (radians, as seen from the middle), orbit axis tilt (degrees), orbit start
+## (degrees), a full orbit (seconds), its own turn (seconds). They are spheres MOON_DISTANCE metres
+## out, far past the planetoids (the farthest is ~90 m out) and the launch stars' flights.
 const MOON_ORBITS := [
 	[0.085, 18.0, 40.0, 900.0, 240.0],
 	[0.048, -24.0, 160.0, 620.0, 150.0],
 	[0.030, 35.0, 280.0, 420.0, 90.0],
 ]
+const MOON_DISTANCE := 700.0
 
 var sky: Sky
 var material: ShaderMaterial
+var moons: Array[MeshInstance3D] = []
 
 var _t := 0.0
-var _comet_wait := 0.0
-var _comet_age := -1.0
-var _comet_life := 50.0
-var _comet_start := Vector3.UP
-var _comet_axis := Vector3.RIGHT
-var _comet_rate := 0.01
-var _rng := RandomNumberGenerator.new()
 
 
 func _init() -> void:
-	_rng.randomize()
 	material = ShaderMaterial.new()
 	material.shader = SHADER
-	material.set_shader_parameter(&"moon_tex", MOONS)
+	material.set_shader_parameter(&"sky_color", load(SKY_COLOR_HALF if Worlds.low_mem else SKY_COLOR))
+	material.set_shader_parameter(&"sky_stars", load(SKY_STARS))
+	material.set_shader_parameter(&"comet", comet_heads())
 	if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
 		material.set_shader_parameter(&"aurora_layers", 2)
-	_send_constellations()
 	sky = Sky.new()
 	sky.sky_material = material
 	# Nothing lights from the sky (ambient is a colour, reflections off): its light map stays tiny.
 	sky.radiance_size = Sky.RADIANCE_SIZE_32
-	_comet_wait = _rng.randf_range(8.0, 16.0)
+	for i in MOON_ORBITS.size():
+		var mi := MeshInstance3D.new()
+		mi.name = "Moon%d" % i
+		var sphere := SphereMesh.new()
+		sphere.radius = 1.0
+		sphere.height = 2.0
+		sphere.radial_segments = 48
+		sphere.rings = 24
+		mi.mesh = sphere
+		var m := StandardMaterial3D.new()
+		# each moon is one row of moons.png (longitude across, latitude down)
+		m.albedo_texture = MOONS
+		m.uv1_scale = Vector3(1.0, 1.0 / 3.0, 1.0)
+		m.uv1_offset = Vector3(0.0, float(i) / 3.0 + 0.002, 0.0)
+		m.roughness = 1.0
+		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		m.disable_ambient_light = true      # the night side dark, as a moon's is (phases)
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var r: float = MOON_DISTANCE * tan(MOON_ORBITS[i][0])
+		mi.scale = Vector3.ONE * r
+		moons.append(mi)
+		add_child(mi)
 	_place_moons()
 
 
 func _process(delta: float) -> void:
 	_t += delta
 	_place_moons()
-	_comet_step(delta)
 
 
-## Shows a comet now, in view (pictures and tests).
-func comet_now(age := 18.0) -> void:
-	_start_comet()
-	_comet_age = age
-	_comet_step(0.0)
+## Moon i's direction from the middle of the galaxy.
+func moon_dir(i: int) -> Vector3:
+	var m: Array = MOON_ORBITS[i]
+	var axis := Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(m[1])).rotated(Vector3.UP, deg_to_rad(m[2] * 0.7))
+	var start := axis.cross(Vector3.FORWARD).normalized()
+	return start.rotated(axis, deg_to_rad(m[2]) + _t / m[3] * TAU)
 
 
 func _place_moons() -> void:
-	var dirs := []
-	var bx := PackedVector3Array()
-	var by := PackedVector3Array()
-	var bz := PackedVector3Array()
-	for m in MOON_ORBITS:
+	for i in moons.size():
+		var m: Array = MOON_ORBITS[i]
 		var axis := Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(m[1])).rotated(Vector3.UP, deg_to_rad(m[2] * 0.7))
-		var start := axis.cross(Vector3.FORWARD).normalized()
-		var ang: float = deg_to_rad(m[2]) + _t / m[3] * TAU
-		var d := start.rotated(axis, ang)
-		dirs.append(Vector4(d.x, d.y, d.z, m[0]))
-		var spin := Basis(axis, _t / m[4] * TAU)
-		bx.append(spin.x)
-		by.append(spin.y)
-		bz.append(spin.z)
-	material.set_shader_parameter(&"moon", dirs)
-	material.set_shader_parameter(&"moon_bx", bx)
-	material.set_shader_parameter(&"moon_by", by)
-	material.set_shader_parameter(&"moon_bz", bz)
+		var r := moons[i].scale.x
+		moons[i].transform = Transform3D(Basis(axis, _t / m[4] * TAU).scaled(Vector3.ONE * r), moon_dir(i) * MOON_DISTANCE)
 
 
-func _comet_step(delta: float) -> void:
-	if _comet_age < 0.0:
-		_comet_wait -= delta
-		if _comet_wait <= 0.0:
-			_start_comet()
-		else:
-			material.set_shader_parameter(&"comet_fade", 0.0)
-			return
-	_comet_age += delta
-	if _comet_age > _comet_life:
-		_comet_age = -1.0
-		_comet_wait = _rng.randf_range(25.0, 60.0)
-		material.set_shader_parameter(&"comet_fade", 0.0)
-		return
-	var head := _comet_start.rotated(_comet_axis, _comet_age * _comet_rate)
-	var vel := _comet_axis.cross(head).normalized()
-	var fade := smoothstep(0.0, 7.0, _comet_age) * (1.0 - smoothstep(_comet_life - 9.0, _comet_life, _comet_age))
-	material.set_shader_parameter(&"comet_head", head)
-	material.set_shader_parameter(&"comet_vel", vel)
-	material.set_shader_parameter(&"comet_fade", fade)
+## The comets' heads (xyz) and dust-tail bends (w), for the sky shader and the painter.
+static func comet_heads() -> Array:
+	var list := []
+	for c in COMETS:
+		var az := deg_to_rad(c[0])
+		var el := deg_to_rad(c[1])
+		list.append(Vector4(cos(el) * cos(az), sin(el), cos(el) * sin(az), c[2]))
+	return list
 
 
-## A comet starts somewhere the camera looks (a little above its middle) and crosses slowly
-## sideways along a great circle, about 0.6 degrees a second.
-func _start_comet() -> void:
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	var fwd := Vector3(0, 0.3, -1).normalized()
-	var up := Vector3.UP
-	if cam:
-		fwd = -cam.global_transform.basis.z
-		up = cam.global_transform.basis.y
-	var right := fwd.cross(up).normalized()
-	var side := 1.0 if _rng.randf() < 0.5 else -1.0
-	var start := fwd.rotated(right, deg_to_rad(_rng.randf_range(14.0, 24.0)))
-	start = start.rotated(up, deg_to_rad(side * _rng.randf_range(12.0, 22.0))).normalized()
-	var drift := (-right * side).rotated(fwd, deg_to_rad(_rng.randf_range(-25.0, 25.0)))
-	_comet_axis = start.cross(drift).normalized()
-	_comet_start = start
-	_comet_rate = deg_to_rad(_rng.randf_range(0.45, 0.75))
-	_comet_life = _rng.randf_range(45.0, 60.0)
-	_comet_age = 0.0
-
-
-func _send_constellations() -> void:
+## The constellations' stars and lines, into a material with the con_* uniforms (the painter's).
+static func send_constellations(material: ShaderMaterial) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1225
 	var centers := []
 	var rights := PackedVector3Array()
 	var ups := PackedVector3Array()
@@ -237,7 +230,7 @@ func _send_constellations() -> void:
 				var key := Vector2i(roundi(p.x * 10000.0), roundi(p.y * 10000.0))
 				if not seen.has(key):
 					seen[key] = true
-					stars.append(Vector3(p.x, p.y, _rng.randf_range(0.75, 1.15)))
+					stars.append(Vector3(p.x, p.y, rng.randf_range(0.75, 1.15)))
 				if i > 0:
 					var q := Vector2(stroke[i - 1][0], stroke[i - 1][1]) * size
 					segs.append(Vector4(q.x, q.y, p.x, p.y))
