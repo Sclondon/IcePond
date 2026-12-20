@@ -172,6 +172,26 @@ static func random_look(seed_value: int) -> Dictionary:
 	return out
 
 
+## A look as the arena sends it: [[piece index, colour index, colour index], ...].
+static func look_to_net(l: Dictionary) -> Array:
+	var out := []
+	for k in l:
+		var cols: Array = l[k]
+		out.append([PIECES.find(k), maxi(PALETTE.find(cols[0]), 0), maxi(PALETTE.find(cols[1]), 0)])
+	return out
+
+
+static func look_from_net(a: Variant) -> Dictionary:
+	var out := {}
+	if a is Array:
+		for p in a:
+			if p is Array and p.size() == 3:
+				var piece := int(p[0])
+				if piece >= 0 and piece < PIECES.size():
+					out[PIECES[piece]] = [PALETTE[int(p[1]) % PALETTE.size()], PALETTE[int(p[2]) % PALETTE.size()]]
+	return out
+
+
 ## Puts these clothes on (and takes the rest off).
 func dress(new_look: Dictionary) -> void:
 	look = new_look
@@ -699,3 +719,105 @@ static func _flakes() -> QuadMesh:
 	_flake_mesh.size = Vector2(0.06, 0.06)
 	_flake_mesh.material = m
 	return _flake_mesh
+
+
+# --- online (see CLAUDE.md, "Decision: the online arena") ---------------------------------------
+
+## Bytes of one penguin's state in the arena's packets (the server checks the same number).
+const NET_BYTES := 26
+## How far behind the newest state a puppet is drawn (seconds), so there are two to go between.
+const NET_DELAY := 0.12
+## Every looping and one-shot state, by number in the packets.
+static var NET_CLIPS: Array = ["fwd", "back", "walk"] + SkaterAnim.SHOTS
+
+## Another player's penguin (or a CPU one another game runs): moved by the states that come in.
+var puppet := false
+var _snaps: Array = []             # [time, position, fwd, vel, height, mode, clip, flags, steer, stride]
+
+
+## This penguin's state for the arena, after its id byte.
+func net_state(id: int) -> PackedByteArray:
+	var b := PackedByteArray()
+	b.resize(NET_BYTES)
+	b[0] = id
+	b[1] = (1 if backward else 0) | (2 if walking else 0) | (4 if on_ice else 0)
+	b[2] = mode
+	b[3] = maxi(NET_CLIPS.find(_clip), 0)
+	for i in 3:
+		b.encode_s16(4 + i * 2, clampi(roundi(position[i] * 1000.0), -32767, 32767))
+		b.encode_s16(10 + i * 2, clampi(roundi(fwd[i] * 32000.0), -32767, 32767))
+		b.encode_s16(16 + i * 2, clampi(roundi(vel[i] * 100.0), -32767, 32767))
+	b.encode_s16(22, clampi(roundi(height * 1000.0), -32767, 32767))
+	b.encode_s8(24, clampi(roundi(steer * 127.0), -127, 127))
+	b[25] = clampi(roundi(stride * 255.0), 0, 255)
+	return b
+
+
+## A state for this puppet, from a packet at byte `at` (its id byte).
+func net_take(data: PackedByteArray, at: int, time: float) -> void:
+	var p := Vector3()
+	var f := Vector3()
+	var v := Vector3()
+	for i in 3:
+		p[i] = data.decode_s16(at + 4 + i * 2) / 1000.0
+		f[i] = data.decode_s16(at + 10 + i * 2) / 32000.0
+		v[i] = data.decode_s16(at + 16 + i * 2) / 100.0
+	_snaps.append([time, p, f.normalized() if f.length() > 0.01 else fwd, v, data.decode_s16(at + 22) / 1000.0,
+		data[at + 2], data[at + 3], data[at + 1], data.decode_s8(at + 24) / 127.0, data[at + 25] / 255.0])
+	while _snaps.size() > 12:
+		_snaps.pop_front()
+	if _snaps.size() == 1:
+		visible = true
+
+
+## A puppet's step: drawn NET_DELAY behind the newest state, between the two either side of
+## then (sliding round the sphere), carried on by its speed for a moment if states stop coming;
+## its clips, trails and shavings run here the same as a penguin played in this game.
+func puppet_step(delta: float, time: float) -> void:
+	if _snaps.is_empty():
+		visible = false
+		return
+	var t := time - NET_DELAY
+	var a: Array = _snaps[0]
+	var b: Array = _snaps[0]
+	for s in _snaps:
+		if s[0] <= t:
+			a = s
+			b = s
+		else:
+			b = s
+			break
+	var k := 0.0
+	if b != a:
+		k = clampf((t - a[0]) / maxf(b[0] - a[0], 0.001), 0.0, 1.0)
+	var p: Vector3 = (a[1] as Vector3).lerp(b[1], k)
+	var r := lerpf((a[1] as Vector3).length(), (b[1] as Vector3).length(), k)
+	var f: Vector3 = (a[2] as Vector3).slerp(b[2], k) if (a[2] as Vector3).dot(b[2]) > -0.99 else (b[2] if k > 0.5 else a[2])
+	vel = (a[3] as Vector3).lerp(b[3], k)
+	if b == a and t > a[0]:
+		p += vel * minf(t - a[0], 0.25)            # no newer state yet: carry on a little
+	var h := lerpf(a[4], b[4], k)
+	var s: Array = b if k > 0.5 else a
+	var new_mode: int = s[5]
+	if mode == Mode.AIR and new_mode == Mode.LAND:
+		_landing_spray()
+	mode = new_mode as Mode
+	var flags: int = s[7]
+	backward = flags & 1 != 0
+	walking = flags & 2 != 0
+	on_ice = flags & 4 != 0
+	steer = lerpf(a[8], b[8], k)
+	stride = lerpf(a[9], b[9], k)
+	var clip: int = s[6]
+	if clip < NET_CLIPS.size():
+		_set_state(NET_CLIPS[clip])
+	up = p.normalized()
+	fwd = (f - up * f.dot(up)).normalized()
+	height = maxf(h, 0.0)
+	if r > 1.0:
+		position = up * r                        # (the height is in it already)
+	_animate(delta)
+	tree.advance(delta)
+	tree.get_root_motion_rotation()              # (its turns come in with the states)
+	_apply_transform(delta)
+	_feet_step(delta)

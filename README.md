@@ -20,7 +20,12 @@ Web build: `"$G" --headless --path . --export-release "Web" build/index.html`, c
 | blade with spray | Shift | B | hockey stop |
 
 On the snow the penguin waddles (walks at the stick's pace); back on the ice it slides again. Hitting a tree fast
-knocks it over. Six CPU penguins skate the pond too (`--bots=N` to change).
+knocks it over.
+
+Online: opening the game drops you onto a shared pond with everyone else playing (free skating together), with
+CPU penguins filling the room. Offline, or if the server can't be reached, six CPU penguins skate with you
+(`--bots=N` to change). `--offline` / `?offline` skips the server; `--server=<url>` / `?server=` picks another.
+Two copies on a local server: `sh tools/arena_net_test.sh <scareathon-v3>/server`.
 
 ## What's in it
 

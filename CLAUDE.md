@@ -19,8 +19,8 @@ On the arcade as **Waddle Waltz** (2026-12-19). The user's calls since, in their
 - "The ice skating doesn't work at all it just starts glitching out" (bug, fixed; see below).
 - "They shouldnt be wearing skates, when you walk on snow you should waddle walk not skate. There should be
   other cpu skater penguins, and it should be an online multiplayer io arena". Bare feet slide on ice; snow is a
-  waddle walk (snow_idle / waddle / waddle_run clips, a hop for the jump); six CPU penguins (`SkaterBot`).
-  The online arena is the next step.
+  waddle walk (snow_idle / waddle / waddle_run clips, a hop for the jump); six CPU penguins (`SkaterBot`);
+  an online drop-in arena, free skating together (`Arena`, see its decision below).
 - "The jump should just be a single axel spin, you should have to time the triple jumps like mario to get a
   triple axel". Every ice jump is an axel; jump again within `chain_early` before / `chain_late` after touching
   down for a double, then a triple. Toe loop and salchow clips are retired (still in the model, unused).
@@ -161,6 +161,29 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   other penguins near where it's heading, and every few seconds does an axel (sometimes chained to a double or
   triple by pressing on landing), a turn-around to skate backward a while, a held spin, or a stop. Penguins push
   apart when closer than 0.8 m (`main._separate`). Six by default (`--bots=N`).
+
+### Decision: the online arena (the user's call: "it should be an online multiplayer io arena"; Claude's how)
+- What: one shared pond on the Scareathon server, `/waddle-waltz/ws` (scareathon-v3 `server/waddleWaltz/arena.js`
+  + `server/routes/waddleWaltz.js`, a lean copy of Liquid Metal's arena). Opening the game drops you straight in:
+  no lobby, no name entry; the fullest room with a place (12 players), a new one when all are full. **Free
+  skating only: no goal, no score, no rounds** (a goal is for the user to name). CPU penguins make each room up
+  to 7; the room's host (the game in longest) runs them, the next one takes over if it leaves.
+- How: each game is the authority for its own penguin (it plays it exactly as offline, no prediction or
+  rollback needed since nothing is contested) and sends 15 states a second (`Skater.net_state`, 26 bytes:
+  position, facing, velocity, height, mode, clip, steer, stride, flags); the server relays them as they are and
+  checks each game only speaks for its own penguins. Everyone else is a puppet (`Skater.puppet_step`): drawn
+  0.12 s behind the newest state, between the two states either side (snapshot interpolation), carried on by
+  its speed for up to 0.25 s if states stop; it plays the same AnimationTree from the clip number, and its feet
+  draw trails and throw shavings here like a local penguin. Penguins push apart; only this game's give way to
+  puppets. Clothes travel as palette numbers in `join` (`Skater.look_to_net`); each visit picks a random look.
+- Offline (no server, it drops, `--offline` / `?offline`, or any test script without `--server`): this game's
+  own six CPU penguins, as before. `--server=<url>` / `?server=` points at another server.
+- Best practice: entity interpolation for remote players at a fixed delay behind the newest snapshot
+  (Gabriel Gambetta's "Fast-Paced Multiplayer", Valve's Source networking), client authority for cosmetic,
+  uncontested movement (common in social .io and hangout games); WebSocket because browsers can't do UDP.
+- Alternatives: server-authoritative simulation with client prediction (needed only once players can affect
+  each other in ways worth cheating); WebRTC data channels (needs signalling and TURN).
+- Test: `sh tools/arena_net_test.sh <scareathon-v3>/server` (two headless copies on `tools/dev_relay.mjs`: 10 PASS).
 
 ### Decision: planet, pond and props in one Blender build (Claude's pick, the pond fork)
 - `tools/build_pond.py`: the planet's ground (whole sphere, no edge), the pond basin, the ice shell, low rideable

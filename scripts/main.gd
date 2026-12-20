@@ -38,9 +38,8 @@ var cam: SkateCam
 var ice_material: ShaderMaterial
 ## The feet's trails in the ice, read by the ice shader.
 var trails: IceTrails
-## The CPU penguins' heads, and every skater on the planet (the player first).
-var bots: Array[SkaterBot] = []
-var skaters: Array = []
+## Everyone else on the pond: other players and CPU penguins (online or offline).
+var arena: Arena
 const BOT_COUNT := 6
 var _frame := 0
 var _snow: CPUParticles3D
@@ -62,8 +61,17 @@ func _ready() -> void:
 	add_child(skater)
 	skater.place(Vector3(0.1, 1.0, 0.25).normalized() * Planet.R_ICE, Vector3(0, 0, -1))
 	skater.scratch = trails.mark
-	skaters.append(skater)
-	_bots(int(_args.get("bots", str(BOT_COUNT))))
+	skater.obstacles = skater_obstacles
+	skater.look = _player_look()
+	skater.dress(skater.look)
+	arena = Arena.new()
+	arena.world = self
+	arena.player = skater
+	arena.trails = trails
+	arena.obstacles = skater_obstacles
+	arena.offline_count = int(_args.get("bots", str(BOT_COUNT)))
+	add_child(arena)
+	arena.start(_server())
 	cam = SkateCam.new()
 	cam.skater = skater
 	cam.process_physics_priority = 10
@@ -211,54 +219,7 @@ func _falling_snow() -> void:
 	_snow_follow.add_child(_snow)
 
 
-## CPU penguins spread round the pond, each its own clothes.
-func _bots(count: int) -> void:
-	for i in count:
-		var b := Skater.new()
-		b.name = "Bot%d" % i
-		add_child(b)
-		var phi := TAU * (i + 0.5) / count
-		var theta := Planet.pond_angle(phi) * 0.55
-		var at := Vector3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) * Planet.R_ICE
-		b.place(at, Vector3(-sin(phi), 0, cos(phi)))
-		b.scratch = trails.mark
-		b.scratch_id = 2 * (i + 1)
-		b.dress(Skater.random_look(100 + i))
-		skaters.append(b)
-		bots.append(SkaterBot.new(b, 7 + i * 13))
-	for bot in bots:
-		bot.others = skaters
-
-
-## Penguins don't pass through each other: overlapping pairs are pushed apart and stop closing.
-func _separate() -> void:
-	for i in skaters.size():
-		for j in range(i + 1, skaters.size()):
-			var a: Skater = skaters[i]
-			var b: Skater = skaters[j]
-			var d := a.position - b.position
-			var dist := d.length()
-			if dist > 0.8 or dist < 0.0001:
-				continue
-			var n := d / dist
-			var fix := (0.8 - dist) * 0.5
-			a.position += n * fix
-			b.position -= n * fix
-			var closing := (b.vel - a.vel).dot(n)
-			if closing > 0.0:
-				a.vel += n * closing * 0.5
-				b.vel -= n * closing * 0.5
-				a.vel -= a.up * a.vel.dot(a.up)
-				b.vel -= b.up * b.vel.dot(b.up)
-
-
 func _physics_process(delta: float) -> void:
-	if skater.obstacles.is_empty():
-		for s in skaters:
-			s.obstacles = skater_obstacles
-	for bot in bots:
-		var plan: Array = bot.think(delta)
-		bot.skater.drive(delta, plan[0], plan[1], plan[2])
 	var s := Controls.stick()
 	var up := skater.up
 	var cf := -cam.global_basis.z
@@ -273,12 +234,38 @@ func _physics_process(delta: float) -> void:
 		pressed[a] = Input.is_action_just_pressed(a)
 		held[a] = Input.is_action_pressed(a)
 	skater.drive(delta, want, pressed, held)
-	_separate()
+	arena.step(delta)
 	_frame += 1
 	# snow falls round the skater, along its up
 	_snow_follow.global_transform = Transform3D(Basis(skater.right(), skater.up, -skater.fwd), skater.global_position)
 	if _args.has("shot") and _frame == int(_args.get("frames", "120")):
 		_save_shot(_args["shot"])
+
+
+## Where the arena is: the site's server, or --server=<url> / ?server=<url>; none with --offline /
+## ?offline, and none for test scripts unless they give --server.
+func _server() -> String:
+	var query := {}
+	if OS.has_feature("web"):
+		var search: Variant = JavaScriptBridge.eval("location.search", true)
+		if search is String:
+			for part in (search as String).trim_prefix("?").split("&", false):
+				var kv := part.split("=", true, 1)
+				query[kv[0]] = kv[1].uri_decode() if kv.size() > 1 else "1"
+	if _args.has("offline") or query.has("offline"):
+		return ""
+	if _args.has("server"):
+		return _args["server"]
+	if query.has("server"):
+		return query["server"]
+	if get_tree().get_script() != null:
+		return ""
+	return Arena.SERVER
+
+
+## The player's clothes: a random mix each visit, so the room isn't all one penguin.
+func _player_look() -> Dictionary:
+	return Skater.random_look(randi())
 
 
 func _demo_want(up: Vector3) -> Vector3:

@@ -97,7 +97,7 @@ func _physics_process(_d: float) -> bool:
 		_shot("%s/f%04d_m%d.png" % [shots_dir, frame, s.mode])
 	if frame % 300 == 0:
 		var line := "BOTS"
-		for b in main.bots:
+		for b in main.arena.bots:
 			var k: Skater = b.skater
 			line += " [in=%.1f m=%d w=%s spd=%.1f back=%s]" % [Planet.inside_pond(k.position), k.mode, k.walking, k.speed(), k.backward]
 		print(line)
