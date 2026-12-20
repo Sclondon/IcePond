@@ -309,3 +309,54 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Bones are found by name. The model faces Blender +Y = Godot -Z.
 - `CPUParticles3D` has no `amount_ratio` (GPUParticles only).
 - A var and a func with the same name is a parse error that hides behind "Could not parse global class".
+
+## The sky (the sky agent's section)
+
+The user's asks (2026-12-19): "There should be moons comets in the sky and the aurora needs to be more realistic
+looking and animated" and "there should be constellations in the shape of penguins, ornaments, trees, etc
+christmasy stuff".
+
+### Decision: the sky (Claude's pick of how)
+- What: everything in the ONE sky shader `shaders/space_sky.gdshader` (no new shader, no meshes), driven by
+  `scripts/space_sky.gd` (`SpaceSky`, a Node that builds the `Sky`; main.gd adds it). Drawn in this order: the
+  old violet night, nebula clouds, sun glow and twinkling stars; the constellations; three moons (they hide the
+  stars behind them); a comet; the aurora on top.
+- Aurora: two auroral ovals, one round each pole of the sky (+Y and -Y), so it shows from the top, bottom and
+  sides of the planet. Each is 3 layers (2 on phones/mobile web: `aurora_layers`) of curtains in the oval's own
+  azimuth/elevation: a lower edge that wanders and waves round the ring (whole-number sine frequencies so it joins
+  up), a height function with a sharp lower edge and light falling off upward (Lawlor and Genetti, "Interactive
+  Volume Rendering Aurora on the GPU": a 2D curtain footprint times a height energy function, since the aurora is
+  only emissive), fine vertical rays of their own lengths from ring noise (600 and 1500 cells), folds that bunch
+  the rays and brighten where the curtain is seen along its length, pulses of light running along it and a slow
+  surge. Colour by height: a pink-violet fringe at the very bottom, green (oxygen 557.7 nm), red then violet at the
+  top (as in photos). Cost: an asin and an atan per pixel inside the band, 2-3 loops of sines and 3 noise reads.
+- Alternatives looked at: a raymarch through stacked noise planes (nimitz's Shadertoy "Auroras", godotshaders'
+  volumetric aurora: 30-50 steps a pixel, too dear on phones and built for a flat ground under the sky); a painted
+  aurora texture on a cylinder (no live rays or pulses, a mesh and a shader of its own).
+- Moons: three, painted ONCE into `textures/sky/moons.png` by `tools/make_moon_textures.gd` (three 512x256 rows,
+  longitude by latitude): a big pale grey one with dark seas and rayed craters, a small rust one with dusty bands,
+  a tiny icy blue-green one with brown cracks. The shader draws each as a lit sphere (normal from the disc,
+  Lambert from the sun, so phases are real; the night side shows a little sky through it, not a black hole) and
+  reads the texture in the moon's own turning frame. `SpaceSky.MOON_ORBITS`: sizes 0.085/0.048/0.030 rad, orbits
+  of 15/10/7 minutes on tilted axes, each turning on itself. Atlas's real LROC moon photo was looked at for reuse;
+  painted ones keep the three matching and the file small (GameCommon weather's moon is a flat disc).
+- Comets: one at a time; the first 8-16 s in, then a gap of 25-60 s. Each starts a little above the middle of
+  what the camera sees, crosses sideways along a great circle at 0.45-0.75 degrees a second for 45-60 s, fading
+  in over 7 s and out over 9 s. Head: a bright nucleus and a soft coma. Ion tail: straight, narrow, blue,
+  streaked, always pointing away from the sun (the sun's direction projected onto the sky round the head). Dust
+  tail: wider, warm white, curving away from the way the comet moves (dust lags its orbit). `SpaceSky.comet_now()`
+  shows one at once (pictures).
+- Constellations: 8 figures (`SpaceSky.FIGURES`, strokes of points; `PLACES` says where): penguin, Christmas
+  tree, bauble, five-point star round the sky's equator (seen from the planet's sides, upright for +Y); candy cane
+  and snowflake over the +Y pole, present and mitten over -Y (upright seen from under their pole). Every stroke
+  point is a brighter twinkling star (each its own rate and warm/cool tint); lines are faint, about a pixel wide
+  and stop short of the stars like a star chart; no labels. Sent once as uniform arrays (stars and lines in each
+  figure's own plane, at most 128 of each, about 110 used); a pixel only loops a figure's stars and lines when it
+  is inside that figure's circle. Kept out of the aurora's band (about 20-45 degrees above and below the sky's equator).
+- The sky's light map (radiance) is not used (ambient is a colour, reflections off): `radiance_size` 32 and the
+  shader returns only the plain background in the cubemap pass, so the live parts cost nothing there.
+- Checked by: `tests/sky_look.gd` (pictures from the planet: horizon with aurora and the penguin, the tree side,
+  over the north pole, each moon, a comet). Not yet: a browser build (shader compile time of the bigger sky
+  shader on WebGL) and frame rate on a phone.
+- Rough: the aurora is mostly rays with little continuous sheet, and its folds only brighten rather than curl back
+  on themselves; the comet can start near the sun's glow, where its head is washed out.

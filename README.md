@@ -51,6 +51,9 @@ Two copies on a local server: `sh tools/arena_net_test.sh <scareathon-v3>/server
     Blender snow caps and a mound (`tools/export_tree_fronds.gd` -> `pine_fronds.json` -> `tools/build_trees.py`
     -> `models/trees/snow_[abc].glb`), GameCommon ornaments, lights and a star. `tests/tree_look.gd`.
   - Fish: GameCommon's baked pond fish in `models/fish/` (`SOURCES.txt`).
+- `scripts/space_sky.gd` (`SpaceSky`) + `shaders/space_sky.gdshader`: the sky: aurora, Christmas constellations,
+  three moons (`tools/make_moon_textures.gd` paints `textures/sky/moons.png`), comets now and then.
+  `tests/sky_look.gd` pictures it.
 - `tools/make_ice_textures.gd` paints `textures/ice/ice_marks.png` (cracks, bubbles, frost, powder),
   `ice_fog.png` (clear and cloudy patches) and `noise.png`.
 - `tests/drive_log.gd` drives the player with scripted input and logs every frame (NaNs, jumps, flips);

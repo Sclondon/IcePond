@@ -8,7 +8,6 @@ extends Node3D
 const POND := preload("res://models/pond/pond.glb")
 const ICE := preload("res://shaders/ice.gdshader")
 const SNOW := preload("res://shaders/snow.gdshader")
-const SKY := preload("res://shaders/space_sky.gdshader")
 const NOISE := preload("res://textures/ice/noise.png")
 const MARKS := preload("res://textures/ice/ice_marks.png")
 const FOG := preload("res://textures/ice/ice_fog.png")
@@ -92,11 +91,9 @@ func _ready() -> void:
 func _world() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sm := ShaderMaterial.new()
-	sm.shader = SKY
-	sky.sky_material = sm
-	env.sky = sky
+	var space := SpaceSky.new()
+	add_child(space)
+	env.sky = space.sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.42, 0.45, 0.70)
 	env.ambient_light_energy = 0.75
