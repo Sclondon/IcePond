@@ -1,5 +1,5 @@
 extends SceneTree
-## Every kind of penguin in a row, dressed, from the front and the side (two pictures), to check the
+## Every kind of penguin in a row, dressed, from the front, the side, the back and above (four pictures), to check the
 ## models, their clothes and crests. In a window (it needs a renderer):
 ##   godot --path . --audio-driver Dummy --position 400,1500 --resolution 1600x700 -s res://tests/kinds_look.gd -- <out_prefix> [clip]
 
@@ -45,6 +45,9 @@ func _setup() -> void:
 		s.visual.transform = Transform3D()
 		if clip != "fwd":
 			s.tree.set("parameters/state/transition_request", clip)
+			if clip == "back":
+				s.tree.set("parameters/b_push/blend_amount", 1.0)    # pushing: the C-cuts
+				s.tree.set("parameters/b_rate/scale", 1.0)
 		penguins.append(s)
 	cam = Camera3D.new()
 	world.add_child(cam)
@@ -65,7 +68,15 @@ func _process(delta: float) -> bool:
 		cam.look_at_from_position(Vector3(-6.0, 1.6, -7.0), Vector3(-1.5, 0.6, 0))
 	elif f == 36:
 		_shot(out + "_side.png")
-	elif f == 40:
+	elif f == 39:
+		cam.look_at_from_position(Vector3(0, 1.2, 11.0), Vector3(0, 0.6, 0))
+	elif f == 42:
+		_shot(out + "_back.png")
+	elif f == 45:
+		cam.look_at_from_position(Vector3(0, 12.0, 0.5), Vector3(0, 0.3, 0))
+	elif f == 48:
+		_shot(out + "_above.png")
+	elif f == 52:
 		quit()
 	return false
 

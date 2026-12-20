@@ -391,6 +391,48 @@ def stride_fast(f):
              foot_l=stride_foot((u + 0.5) % 1.0, out=0.19, back=0.28, lift=0.09, fore=0.10))
 
 
+def dig_foot(p):
+    """A run-up step from a standstill: a short quick dig back with the toes turned out (duck
+    feet), then the foot picked well up and stamped down ahead. Same timing as stride_foot (the
+    push in the first 0.4), so the game's pushes land with it."""
+    if p < 0.4:
+        k = sm(p / 0.4)
+        return foot_spec(x=0.07 * k, y=lerp(0.06, -0.14, k), yaw=40, pitch=-14 * math.sin(math.pi * k),
+                         roll=8 * math.sin(math.pi * k))
+    r = (p - 0.4) / 0.6
+    s = sm(r)
+    return foot_spec(x=0.07 * (1 - s), y=lerp(-0.14, 0.06, s), z=0.11 * math.sin(math.pi * r), yaw=40,
+                     pitch=-20 * math.sin(math.pi * r))
+
+
+def stride_dig(f):
+    """The run-up (the user: a run start to get up to speed, as in Liquid Metal): from a standstill
+    it scrambles, leaning well forward, toes out, quick short digs, the flippers pumping hard
+    against the legs. The game blends it in by effort (1 from a standstill, 0 at speed) and plays
+    the stride far quicker at first, so it reads as a driving run-up that settles into the glide."""
+    u = f / 24.0
+    w = math.sin(cyc(f, 24, 0.05))
+    pump = math.sin(cyc(f, 24, 0.02))
+    return P(lean=30 + 3 * abs(w), drop=0.09 + 0.02 * abs(w), sway=-0.035 * w, roll=-6 * w,
+             byaw=10 * math.sin(cyc(f, 24)), neck=-14, head=-6, head_roll=3 * w,
+             fr=flip_spec(46, -62 * pump, 6), fl=flip_spec(46, 62 * pump, 6),
+             foot_r=dig_foot(u % 1.0), foot_l=dig_foot((u + 0.5) % 1.0))
+
+
+def back_dig(f):
+    """Backward run-up: short quick C-cut digs (ccut_foot made small and lifted higher), sat lower
+    and further over them, the flippers pumping hard against the legs, looking back."""
+    u = f / 24.0
+    w = math.sin(cyc(f, 24, 0.1))
+    pump = math.sin(cyc(f, 24))
+    p = back_base(f * 2)
+    p.update(lean=20 + 2 * abs(w), drop=0.15, sway=-0.05 * w, roll=-7 * w,
+             fr=flip_spec(56, 46 * pump, 4), fl=flip_spec(56, -46 * pump, 4),
+             foot_r=ccut_foot(u % 1.0, out=0.13, fore=0.11, lift=0.07),
+             foot_l=ccut_foot((u + 0.5) % 1.0, out=0.13, fore=0.11, lift=0.07))
+    return p
+
+
 def tuck(s):
     """The tucked glide at top speed: crouched low, flippers swept back along the body, feet
     together; s = 1 carving left, -1 right, 0 straight (the code blends these by turn and speed)."""
@@ -417,46 +459,102 @@ def carve(s):
     return at
 
 
+# Skating backward, after how it is taught (hockey and figure skating guides: knees well bent, sat
+# low as if on a chair, chest up, looking back over a shoulder the way it goes; C-cuts carved out in
+# front of the body, heel out and toe in, extended through the toe, the heel drawn back in under the
+# body, a teardrop more than a C; the glide foot straight under the body, the weight over it; arms
+# out for balance; backward crossovers in turns, the outside foot crossing in front, the inside one
+# pushing out under the body). Reworked 2026-12-20 after the user: "His backwards skating animation
+# is either broken or just so bad it doesn't even look like hes skating" (the old pose stood nearly
+# upright with tiny foot moves hidden by the body).
+
 def back_base(f):
+    """Coasting backward: sat low, chest up, head turned right round over the left shoulder, flippers
+    held out wide, feet a little apart and parallel."""
     b = math.sin(cyc(f, 48))
-    return P(lean=6, drop=0.05 + 0.008 * b, neck_yaw=15, head_yaw=50, head=-4, head_roll=-6,
-             fr=flip_spec(50 + 3 * b, 6), fl=flip_spec(50 - 3 * b, -8),
-             foot_r=foot_spec(y=-0.05), foot_l=foot_spec(y=0.05))
+    return P(lean=13, drop=0.12 + 0.008 * b, neck_yaw=26, head_yaw=66, head=-6, head_roll=-8, byaw=10,
+             fr=flip_spec(68 + 3 * b, 8), fl=flip_spec(68 - 3 * b, -6),
+             foot_r=foot_spec(x=0.035, y=-0.02), foot_l=foot_spec(x=0.035, y=0.02))
 
 
 def back_glide(f):
     return back_base(f)
 
 
-def ccut_foot(p):
-    """A C-cut while skating backward: the foot swings out and forward, then draws back in."""
-    if p < 0.45:
-        k = sm(p / 0.45)
-        return foot_spec(x=0.14 * math.sin(math.pi * 0.5 * k), y=0.16 * k, yaw=-20 * math.sin(math.pi * k),
-                         roll=12 * math.sin(math.pi * k))
-    if p < 0.72:
-        r = sm((p - 0.45) / 0.27)
-        return foot_spec(x=0.14 * (1 - r), y=lerp(0.16, -0.04, r), yaw=-6 * (1 - r))
-    g = (p - 0.72) / 0.28
-    return foot_spec(y=-0.04 * (1 - g))
+def ccut_foot(p, out=0.21, fore=0.19, lift=0.035):
+    """One foot's backward C-cut, p 0..1 (the push is the first 0.4, as the game times it): the heel
+    swings out and the foot carves out in front of the body, toe turned in, pressing on its inside
+    edge, extended through the toe; then the heel is drawn back in under the body, just clear of the
+    ice, and it glides there."""
+    if p < 0.4:
+        k = sm(p / 0.4)
+        return foot_spec(x=out * math.sin(math.pi * 0.5 * k), y=fore * k, yaw=-34 * math.sin(math.pi * min(1.0, k * 1.2)),
+                         pitch=-10 * k, roll=16 * math.sin(math.pi * k))
+    if p < 0.66:
+        r = (p - 0.4) / 0.26
+        s = sm(r)
+        return foot_spec(x=out * (1 - s), y=lerp(fore, -0.02, s), z=lift * math.sin(math.pi * r), yaw=-8 * (1 - s),
+                         pitch=-10 * (1 - s))
+    g = (p - 0.66) / 0.34
+    return foot_spec(x=0.02, y=-0.02 * (1 - g))
 
 
 def back_stride(f):
+    """Backward C-cuts, one foot then the other, the body swaying over the glide foot."""
     u = f / 24.0
     w = math.sin(cyc(f, 24, 0.1))
     p = back_base(f * 2)
-    p.update(lean=9, drop=0.075, sway=-0.045 * w, roll=-6 * w,
-             fr=flip_spec(52, 14 * math.sin(cyc(f, 24))), fl=flip_spec(52, -14 * math.sin(cyc(f, 24))),
+    p.update(lean=15 + 2 * abs(w), drop=0.14 + 0.015 * abs(w), sway=-0.07 * w, roll=-9 * w,
+             fr=flip_spec(66 + 6 * w, 10 * math.sin(cyc(f, 24))), fl=flip_spec(66 - 6 * w, -10 * math.sin(cyc(f, 24))),
              foot_r=ccut_foot(u % 1.0), foot_l=ccut_foot((u + 0.5) % 1.0))
     return p
 
 
 def back_carve(s):
+    """Coasting backward round a turn (s = 1 its left): leant in, the inside flipper low."""
     def at(f):
         p = back_base(f * 2)
-        p.update(roll=-12 * s, sway=-0.03 * s, drop=0.08,
-                 foot_r=foot_spec(y=-0.04 * s, roll=12 * s), foot_l=foot_spec(y=0.06 * s, roll=-12 * s))
-        inner, outer = flip_spec(28, 0), flip_spec(64, 8)
+        p.update(roll=-14 * s, sway=-0.035 * s, drop=0.13,
+                 foot_r=foot_spec(x=0.03, y=-0.05 * s, roll=14 * s), foot_l=foot_spec(x=0.03, y=0.07 * s, roll=-14 * s))
+        inner, outer = flip_spec(36, 0), flip_spec(74, 10)
+        p["fr"], p["fl"] = (outer, inner) if s > 0 else (inner, outer)
+        return p
+    return at
+
+
+def back_cross(s):
+    """Backward crossovers round a turn (s = 1 its left): the outside foot steps across in front of
+    the inside one; the inside foot pushes out from under the body toward the outside, then comes
+    back under. Same 24-frame timing as back_stride (pushes in the first 0.4 of each half) so they
+    blend in step; the game blends these in by how hard it turns."""
+    def outside(p):
+        # crossing: picked up and set down across in front, then drawn back out to the side
+        if p < 0.4:
+            k = sm(p / 0.4)
+            return foot_spec(x=lerp(0.06, -0.10, k), y=lerp(-0.02, 0.10, k), z=0.07 * math.sin(math.pi * k),
+                             yaw=-10 * k, roll=-10 * k)
+        r = sm((p - 0.4) / 0.6)
+        return foot_spec(x=lerp(-0.10, 0.06, r), y=lerp(0.10, -0.02, r), roll=-10 * (1 - r))
+
+    def inside(p):
+        # the under-push: out from under the body to the outside, on its outside edge, then back
+        if p < 0.4:
+            k = sm(p / 0.4)
+            return foot_spec(x=lerp(0.02, -0.20, k), y=lerp(0.02, -0.06, k), roll=-14 * math.sin(math.pi * k),
+                             yaw=12 * k)
+        r = (p - 0.4) / 0.6
+        e = sm(r)
+        return foot_spec(x=lerp(-0.20, 0.02, e), y=lerp(-0.06, 0.02, e), z=0.05 * math.sin(math.pi * r), yaw=12 * (1 - e))
+
+    def at(f):
+        u = f / 24.0
+        w = math.sin(cyc(f, 24, 0.1))
+        p = back_base(f * 2)
+        a, b = outside(u % 1.0), inside((u + 0.5) % 1.0)
+        fo, fi = ("foot_r", "foot_l") if s > 0 else ("foot_l", "foot_r")
+        p.update(lean=15, drop=0.14 + 0.01 * abs(w), roll=-15 * s - 3 * w, sway=-0.04 * s - 0.02 * w)
+        p[fo], p[fi] = a, b
+        inner, outer = flip_spec(40, -4), flip_spec(76, 12 + 8 * w)
         p["fr"], p["fl"] = (outer, inner) if s > 0 else (inner, outer)
         return p
     return at
@@ -894,6 +992,7 @@ def build_clips():
     make_clip("glide", 48, glide, True)
     make_clip("stride", 24, stride, True)
     make_clip("stride_fast", 24, stride_fast, True)
+    make_clip("stride_dig", 24, stride_dig, True)
     make_clip("tuck", 48, tuck(0), True)
     make_clip("tuck_l", 48, tuck(1), True)
     make_clip("tuck_r", 48, tuck(-1), True)
@@ -901,8 +1000,11 @@ def build_clips():
     make_clip("carve_r", 24, carve(-1), True)
     make_clip("back_glide", 48, back_glide, True)
     make_clip("back_stride", 24, back_stride, True)
+    make_clip("back_dig", 24, back_dig, True)
     make_clip("back_carve_l", 24, back_carve(1), True)
     make_clip("back_carve_r", 24, back_carve(-1), True)
+    make_clip("back_cross_l", 24, back_cross(1), True)
+    make_clip("back_cross_r", 24, back_cross(-1), True)
     make_clip("turn_fb", TURN_FRAMES, turn(glide, back_glide), False)
     make_clip("turn_bf", TURN_FRAMES, turn(back_glide, glide), False)
     make_clip("stop", 16, stop(1), False)

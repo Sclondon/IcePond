@@ -4,6 +4,7 @@ extends SceneTree
 ##                 the air landing into a slide (prints mode, speed; the combo's points and banks)
 ##   --case=sled   by the first sled: jump in (drives), push along and steer, hop, spin, bail
 ##   --case=combo  a run of tricks (axels, a spin attack, a belly slide) and the combo banking
+##   --case=back   skate, a tap of spin (out backward), C-cuts: stills from behind and the side
 ##   --case=hud    a still of the combo readout mid-combo
 ##   godot --path . --audio-driver Dummy --position 400,1500 --resolution 900x700 \
 ##     -s res://tests/batch4_look.gd -- --offline --bots=0 --case=belly --out=<prefix>
@@ -59,6 +60,10 @@ func _physics_process(_d: float) -> bool:
 				_tap(300, "belly")
 				_shots = [30, 120, 150, 215, 320]
 				_end = 380
+			"back":
+				_tap(80, "spin")
+				_shots = [170, 200]
+				_end = 260
 			"combo", "hud":
 				_tap(60, "jump")
 				_tap(130, "spin")
@@ -73,6 +78,17 @@ func _physics_process(_d: float) -> bool:
 			TouchControls.stick = Vector2(0, -1) if f < 70 else (Vector2(0.8, -0.2) if f > 100 and f < 160 else Vector2.ZERO)
 		"sled":
 			TouchControls.stick = Vector2(0, -1) if f > 30 and f < 130 else (Vector2(-0.8, -0.5) if f > 220 and f < 290 else Vector2.ZERO)
+		"back":
+			TouchControls.stick = Vector2(0, -1) if f < 230 else Vector2.ZERO
+			if f == 185:
+				var cam: Camera3D = main.cam
+				cam.set_physics_process(false)
+				var side := s.fwd.cross(s.up)
+				cam.global_transform = Transform3D(Basis.looking_at(-side * 3.0 - s.up * 0.6, s.up), s.global_position + side * 3.0 + s.up * 1.0)
+			if f > 185:
+				var cam2: Camera3D = main.cam
+				var side2 := s.fwd.cross(s.up)
+				cam2.global_transform = Transform3D(Basis.looking_at(-side2 * 3.0 - s.up * 0.6, s.up), s.global_position + side2 * 3.0 + s.up * 1.0)
 		"combo", "hud":
 			TouchControls.stick = Vector2(0, -1) if f < 60 or (f > 100 and f < 160) else Vector2.ZERO
 	if f % 10 == 0 or s.mode != _was:

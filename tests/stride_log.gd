@@ -10,12 +10,16 @@ extends SceneTree
 var main: Node
 var f := 0
 var pics := ""
+var pics_from := 20                 # first frame pictured (180 frames from there)
+var _last_fwd := Vector3.FORWARD
 
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--pics="):
 			pics = a.trim_prefix("--pics=")
+		if a.begins_with("--pics_from="):
+			pics_from = int(a.trim_prefix("--pics_from="))
 	main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 
@@ -50,13 +54,20 @@ func _physics_process(_d: float) -> bool:
 		s.place(s.global_position, s.fwd)
 	if f % 15 == 0:
 		var lean: Vector2 = s.tree.get("parameters/f_lean/blend_position")
-		print("%5.2fs %-8s speed %4.1f stride %.2f rate %.2f lean %+.2f tuck %.2f back %s mode %d" % [t, phase,
-			s.vel.length(), s.stride, s.tree.get("parameters/f_rate/scale"), lean.x, lean.y, s.backward, s.mode])
+		print("%5.2fs %-8s speed %4.1f stride %.2f rate %.2f effort %.2f lean %+.2f tuck %.2f back %s mode %d" % [t, phase,
+			s.vel.length(), s.stride, s.tree.get("parameters/f_rate/scale"), s.effort(), lean.x, lean.y, s.backward, s.mode])
 		if main.arena.bots.size() > 0:
 			var b: Skater = main.arena.bots[0].skater
 			print("        cpu      speed %4.1f stride %.2f rate %.2f back %s" % [b.vel.length(), b.stride,
 				b.tree.get("parameters/b_rate/scale" if b.backward else "parameters/f_rate/scale"), b.backward])
-	if pics != "" and f >= 20 and f < 200 and f % 2 == 0:
+	if phase == "backward" and f % 15 == 0:
+		var tv := s.travel()
+		print("        back: clip %s b_push %.2f b_lean %.2f b_rate %.2f b_stride %s facing.vel %+.2f yaw rate %.1f" % [s._clip,
+			s.tree.get("parameters/b_push/blend_amount"), s.tree.get("parameters/b_lean/blend_position"),
+			s.tree.get("parameters/b_rate/scale"), s.tree.get("parameters/b_stride/blend_position"),
+			s.fwd.dot(s.vel.normalized()) if s.vel.length() > 0.1 else 0.0, rad_to_deg(s.fwd.signed_angle_to(_last_fwd, s.up)) * 4.0])
+		_last_fwd = s.fwd
+	if pics != "" and f >= pics_from and f < pics_from + 180 and f % 2 == 0:
 		_shot("%s/f%04d.png" % [pics, f])
 	if t > 13.0:
 		print("STRIDE LOG DONE")

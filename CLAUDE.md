@@ -206,6 +206,27 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   the liquid metal mechanics like I asked?"): the clip played at one even rate that only went from 1.4 down to
   0.75 with speed, and with no held glide it read as one constant rate in play.
   `tests/stride_log.gd` prints speed, stride, the rate and lean through push, cruise, let go, turn, backward.
+- The run-up (the user, 2026-12-20: "He doesn't have the run startup to get up to speed like in liquid metal like
+  I asked"; the pump above went the wrong way round, 1.0x at slow speed): Liquid Metal's effort term
+  (`player.gd`: effort = 1 - speed / run speed; `mercury_model.gd`: rate x (1 + effort x 2.5), holds shortened by
+  effort, arms pumping hard till full speed). Here `Skater.effort()` is 1 from a standstill and 0 at
+  `effort_until` 0.7 of top speed (forward or backward); the stride plays x (1 + `dig_rate` 2 x effort), its
+  holds shortened, each push x (1 + `dig_push` 0.6 x effort); and the stride blend space reaches down to the
+  Blender run-up clips (`stride_dig`: leaning well forward, toes turned out, quick short digs, the flippers
+  pumping hard against the legs; `back_dig`: quick C-cut digs), blended by effort (eased) into the stride, then the
+  long held glides. Every start from slow gets it (a standstill, after a fall, a slow landing, the held-spin
+  stop, backward), CPU penguins too, since it comes from speed alone. `tests/stride_log.gd` prints effort.
+- Skating backward (the user, 2026-12-20: "His backwards skating animation is either broken or just so bad it
+  doesn't even look like hes skating"). Checked in play first: not broken. The backward tree was entered (state
+  `back`, b_push 1, facing against the travel, no root motion fighting it), but the clips stood almost upright
+  with tiny foot moves hidden by the body. Reworked from how backward skating is taught (hockey and figure
+  skating guides: knees bent and sat low, chest up, looking back over a shoulder, C-cuts carved out in front of
+  the body heel out and toe in, more teardrop than C, the heel back under the body, the glide foot under the
+  weight, arms out; crossovers in turns, outside foot over in front, inside foot pushing out under): `back_glide`,
+  `back_stride` (big C-cuts, the body swaying over the glide foot), `back_carve_l/r`, new `back_cross_l/r`
+  (backward crossovers) and `back_dig` (the backward run-up). The backward pushes are a BlendSpace2D: x the
+  crossovers by how hard it turns (from a lean of 0.3), y the run-up digs by effort. The same pump, hold and effort
+  rules as forward; backward holds are half as long (C-cuts keep a steadier rhythm).
 - Lean comes from the turn's sideways pull, turn rate x speed (`lean_pull` 7 m/s^2 = full carve), not the stick;
   the code's extra body roll the same. Tuck by speed from `tuck_from` 5 m/s. All eased (exp, 2.5-8 a second).
 - Waddle: the clips' own walking speeds are 0.66 and 1.20 m/s (longer steps, quicker cycles: 16 and 12 frames);

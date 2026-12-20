@@ -61,6 +61,12 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var pump_fast := 2.2
 @export var hold_slow := 0.04
 @export var hold_fast := 0.8
+## The run-up (Liquid Metal's effort): from a standstill the stride plays up to 1 + `dig_rate` times
+## quicker, its holds shortened, each push `dig_push` stronger, and the clip blends to the run-up
+## digs (stride_dig / back_dig); all fading out by `effort_until` of top speed.
+@export var dig_rate := 2.0
+@export var dig_push := 0.6
+@export var effort_until := 0.7
 ## Cruising: above this share of top speed it stops pushing and glides (tucks), till it drops
 ## under `push_again`.
 @export var cruise := 0.9
@@ -176,6 +182,7 @@ var _was_on_ground := true
 var _jump_buffer := 0.0            # seconds left on a jump pressed just before touching down
 var _jump_back := false            # it took off skating backward
 var _dive_queued := false         # belly pressed in the air: lands straight into a slide
+var _dig := 0.0                    # the run-up digs blended in (eased effort)
 var _belly_lean := 0.0
 var _air_rate := 1.0               # the air clip's speed, so its turns end as it lands
 var _puppet_rising := false
@@ -1009,7 +1016,8 @@ func _skate_step(delta: float, mag: float, ang: float) -> void:
 	_phase = fmod(_phase + delta * _rate, 1.0)
 	var half := fmod(_phase, 0.5)
 	var pulse := sin(PI * half / 0.4) if half < 0.4 else 0.0
-	var gain := push * stride * pulse * (1.0 - clampf(spd / top, 0.0, 1.0) * 0.6) * maxf(_rate, 1.0)   # (a quicker pump is a harder push)
+	# (a quicker pump is a harder push; from a standstill each dig drives hard too: the run-up)
+	var gain := push * stride * pulse * (1.0 - clampf(spd / top, 0.0, 1.0) * 0.6) * minf(maxf(_rate, 1.0), 1.6) * (1.0 + effort() * dig_push)
 	if spd < 0.2 and pushing:
 		vel = trav * 0.2
 	vel += trav * gain * delta
@@ -1042,7 +1050,10 @@ func _animate(delta: float) -> void:
 	tree.set("parameters/b_push/blend_amount", stride)
 	tree.set("parameters/f_lean/blend_position", Vector2(_lean, _tuck))
 	tree.set("parameters/b_lean/blend_position", _lean)
-	tree.set("parameters/f_stride/blend_position", _long)
+	_dig = lerpf(_dig, effort(), 1.0 - exp(-6.0 * delta))
+	tree.set("parameters/f_stride/blend_position", _long - _dig)
+	var cross := signf(_lean) * smoothstep(0.3, 0.8, absf(_lean))     # (backward crossovers only into a real turn)
+	tree.set("parameters/b_stride/blend_position", Vector2(cross, -_dig))
 	if puppet:
 		_rate = stride_rate()
 		_phase = fmod(_phase + delta * _rate, 1.0)
@@ -1065,10 +1076,19 @@ func _animate(delta: float) -> void:
 ## held a while: barely at all from a standstill, `hold_fast` s at speed. Pushes end at 0.4 and 0.9
 ## of the 1 s clip (right foot, then left: build_skater.py stride_foot). Into a hard turn it stops
 ## right there, on the push into the turn, till the turn ends.
+## 1 from a standstill .. 0 once up to speed (Liquid Metal's effort = 1 - speed / run speed).
+func effort() -> float:
+	var top := top_backward if backward else top_forward
+	return clampf(1.0 - vel.length() / (top * effort_until), 0.0, 1.0)
+
+
 func stride_rate() -> float:
-	var fast := smoothstep(1.0, top_forward * 0.85, vel.length())
-	var rate := lerpf(pump_slow, pump_fast, fast) * (1.0 + absf(steer) * 0.3)
+	var e := effort()
+	var fast := smoothstep(1.0, top_forward * 0.85, vel.length()) * (1.0 - e * 0.5)
+	var rate := lerpf(pump_slow, pump_fast, fast) * (1.0 + absf(steer) * 0.3 + e * dig_rate)
 	var hold := lerpf(hold_slow, hold_fast, fast)
+	if backward:
+		hold *= 0.5                      # (C-cuts keep a steadier rhythm: shorter glides between)
 	for end in [0.4, 0.9]:
 		var d: float = _phase - end
 		if d > HOLD_WINDOW.x and d < HOLD_WINDOW.y:

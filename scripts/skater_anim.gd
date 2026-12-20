@@ -16,7 +16,7 @@ class_name SkaterAnim
 ## an axel now, chained single, double, triple (the user's call).
 
 const LOOPS := ["idle", "glide", "stride", "stride_fast", "tuck", "tuck_l", "tuck_r", "carve_l", "carve_r", "back_glide", "back_stride",
-	"back_carve_l", "back_carve_r", "spin", "snow_idle", "waddle", "waddle_run", "hop_air", "belly", "belly_l", "belly_r", "sled_sit"]
+	"back_carve_l", "back_carve_r", "spin", "snow_idle", "waddle", "waddle_run", "hop_air", "belly", "belly_l", "belly_r", "sled_sit", "stride_dig", "back_dig", "back_cross_l", "back_cross_r"]
 const SHOTS := ["turn_fb", "turn_bf", "stop", "stop_back",
 	"axel_takeoff", "axel_air", "axel_land", "axel2_takeoff", "axel2_air", "axel2_land",
 	"axel3_takeoff", "axel3_air", "axel3_land", "hop_takeoff", "hop_air", "hop_land",
@@ -55,9 +55,10 @@ static func build(model: Node3D) -> AnimationTree:
 	bt.add_node("f_lean", f_lean)
 	# striding: short quick pushes slow, long deep ones at speed (same timing, blended in step)
 	var f_stride := AnimationNodeBlendSpace1D.new()
-	f_stride.min_space = 0.0
+	f_stride.min_space = -1.0        # -1: the run-up digs (by effort), 0 stride, 1 the long fast stride
 	f_stride.max_space = 1.0
 	f_stride.sync = true
+	f_stride.add_blend_point(_clip("stride_dig"), -1.0, -1, "stride_dig")
 	f_stride.add_blend_point(_clip("stride"), 0.0, -1, "stride")
 	f_stride.add_blend_point(_clip("stride_fast"), 1.0, -1, "stride_fast")
 	bt.add_node("f_stride", f_stride)
@@ -80,7 +81,14 @@ static func build(model: Node3D) -> AnimationTree:
 	b_lean.add_blend_point(_clip("back_glide"), 0.0, -1, "back_glide")
 	b_lean.add_blend_point(_clip("back_carve_r"), 1.0, -1, "back_carve_r")
 	bt.add_node("b_lean", b_lean)
-	bt.add_node("b_stride", _clip("back_stride"))
+	# backward pushes: x crossovers into a turn (-1 its left .. 1 its right), y the run-up digs (-1) .. C-cuts (0)
+	var b_stride := AnimationNodeBlendSpace2D.new()
+	b_stride.min_space = Vector2(-1, -1)
+	b_stride.max_space = Vector2(1, 0)
+	b_stride.sync = true
+	for p in [["back_dig", 0, -1], ["back_stride", 0, 0], ["back_cross_l", -1, 0], ["back_cross_r", 1, 0]]:
+		b_stride.add_blend_point(_clip(p[0]), Vector2(p[1], p[2]), -1, p[0])
+	bt.add_node("b_stride", b_stride)
 	bt.add_node("b_rate", AnimationNodeTimeScale.new())
 	bt.connect_node("b_rate", 0, "b_stride")
 	var b_push := AnimationNodeBlend2.new()
