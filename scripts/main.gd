@@ -45,6 +45,8 @@ var trails: IceTrails
 ## Everyone else on the pond: other players and CPU penguins (online or offline).
 var arena: Arena
 const BOT_COUNT := 6
+var crystals: IceCrystals
+var judges: Judges
 var _frame := 0
 var _snow: CPUParticles3D
 var _snow_follow: Node3D
@@ -76,6 +78,17 @@ func _ready() -> void:
 	arena.offline_count = int(_args.get("bots", str(BOT_COUNT)))
 	add_child(arena)
 	arena.start(_server())
+	# ice crystals to smash, and judges on the snow who score the player's tricks
+	crystals = IceCrystals.new()
+	crystals.obstacles = skater_obstacles
+	crystals.skaters = arena.skaters
+	crystals.player = skater
+	add_child(crystals)
+	judges = Judges.new()
+	judges.player = skater
+	judges.obstacles = skater_obstacles
+	add_child(judges)
+	skater.trick.connect(judges.on_trick)
 	cam = SkateCam.new()
 	cam.skater = skater
 	cam.process_physics_priority = 10

@@ -35,7 +35,7 @@ func _physics_process(delta: float) -> void:
 	if skater.speed() > 1.5:
 		heading = skater.vel.normalized()
 	var want := -heading
-	if skater.mode == Skater.Mode.SPIN or skater.mode == Skater.Mode.SPIN_IN or skater.mode == Skater.Mode.SPIN_OUT:
+	if skater.mode in [Skater.Mode.SPIN, Skater.Mode.SPIN_IN, Skater.Mode.SPIN_OUT, Skater.Mode.SPIN_ATTACK]:
 		want = _behind      # hold still while it spins
 	want = (want - _up * want.dot(_up)).normalized()
 	var b := (_behind - _up * _behind.dot(_up))
@@ -51,5 +51,11 @@ func _place() -> void:
 	var target := skater.global_position + _up * aim_up - _behind * aim_ahead
 	global_position = skater.global_position + _behind * far + _up * lift
 	look_at(target, _up)
+	# the spin attack's little jolt as the flippers whip round
+	if skater.mode == Skater.Mode.SPIN_ATTACK:
+		var t: float = skater._mode_time - 0.12
+		if t > 0.0 and t < 0.22:
+			var k := (1.0 - t / 0.22) * 0.07
+			global_position += _up * sin(t * 70.0) * k + global_basis.x * cos(t * 55.0) * k * 0.6
 	keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
 	fov = 68.0 if portrait else 55.0

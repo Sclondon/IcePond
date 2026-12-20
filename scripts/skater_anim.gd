@@ -20,7 +20,7 @@ const LOOPS := ["idle", "glide", "stride", "stride_fast", "tuck", "tuck_l", "tuc
 const SHOTS := ["turn_fb", "turn_bf", "stop", "stop_back",
 	"axel_takeoff", "axel_air", "axel_land", "axel2_takeoff", "axel2_air", "axel2_land",
 	"axel3_takeoff", "axel3_air", "axel3_land", "hop_takeoff", "hop_air", "hop_land",
-	"spin_in", "spin", "spin_out", "fall", "get_up"]
+	"spin_in", "spin", "spin_out", "fall", "get_up", "spin_attack", "card_show"]
 ## Each waddle clip's own walking speed (m/s): how fast its standing foot slides back under the
 ## body (printed by tools/build_skater.py as WADDLE SPEEDS). The blend space is by the clip
 ## speeds scaled to where the game walks and runs; w_rate plays it at real speed / clip speed.

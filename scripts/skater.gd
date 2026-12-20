@@ -16,7 +16,9 @@ extends Node3D
 
 signal fell
 
-enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL, SIT, GET_UP }
+signal trick(name: String, clean: bool)
+
+enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL, SIT, GET_UP, SPIN_ATTACK, CARD }
 
 @export_group("Speed")
 ## Top speed forward and backward on ice (m/s).
@@ -80,13 +82,16 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var spin_accel := 4.0
 ## How fast a turn-around plays against its clip (1.6: the 0.67 s clip takes about 0.4 s).
 @export var turn_rate := 1.6
+## The spin attack (holding spin): the little hop it makes (m/s up), how long before another (s).
+@export var attack_hop := 2.8
+@export var attack_cool := 0.6
 
 const MODEL_LIFT := 0.700         # the feet's lowest point is this far below the model's origin
 ## Axel clip sets for single, double and triple.
 const AXELS := ["axel", "axel2", "axel3"]
 const STATE_OF := {Mode.SKATE: "", Mode.TURN: "", Mode.STOP: "", Mode.TAKEOFF: "", Mode.AIR: "",
 	Mode.LAND: "", Mode.SPIN_IN: "spin_in", Mode.SPIN: "spin", Mode.SPIN_OUT: "spin_out",
-	Mode.FALL: "fall", Mode.SIT: "fall", Mode.GET_UP: "get_up"}
+	Mode.FALL: "fall", Mode.SIT: "fall", Mode.GET_UP: "get_up", Mode.SPIN_ATTACK: "spin_attack", Mode.CARD: "card_show"}
 
 var up := Vector3.UP
 var fwd := Vector3.FORWARD
@@ -136,6 +141,8 @@ var _was_on_ground := true
 var _jump_buffer := 0.0            # seconds left on a jump pressed just before touching down
 var _pivot := 0.0                  # radians still to turn during a chained takeoff
 var _pond_depth := 1.0             # metres inside the pond's edge (negative outside)
+var _attack_wait := 0.0           # seconds until another spin attack
+var _hopped := false
 
 const CLOTHES := preload("res://models/penguin/penguin_clothes_albedo.png")
 const CEL := preload("res://shaders/penguin_cel.gdshader")
@@ -421,6 +428,7 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	steer = move_toward(steer, steer_goal if can_steer else 0.0, delta * 4.0)
 
 	_jump_buffer = maxf(_jump_buffer - delta, 0.0)
+	_attack_wait = maxf(_attack_wait - delta, 0.0)
 	if pressed.get("jump", false) and mode == Mode.AIR:
 		_jump_buffer = chain_early
 
@@ -439,7 +447,12 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				_enter(Mode.STOP, "stop_back" if backward else "stop")
 		Mode.TURN:
 			if held.get("spin", false) and _mode_time >= spin_hold * turn_rate:
-				_enter(Mode.SPIN_IN, "spin_in")
+				# held: the spin attack (the user: "more like marios spin attack"), or a plain spin
+				# while it cools down
+				if _attack_wait <= 0.0:
+					_spin_attack()
+				else:
+					_enter(Mode.SPIN_IN, "spin_in")
 			elif _mode_time >= _mode_len:
 				backward = not backward
 				fwd = _turn_goal
@@ -496,6 +509,23 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 			if _mode_time >= _mode_len:
 				backward = false
 				_skate()
+		Mode.SPIN_ATTACK:
+			# the crouch (0.12 s), then the whip and a little hop; it keeps its speed and steering
+			if not _hopped and _mode_time >= 0.12:
+				_hopped = true
+				rise = attack_hop
+				height = maxf(height, 0.01)
+				trick.emit("spin_attack", true)
+				SpinFx.burst(get_parent(), global_position, up)
+			if _mode_time >= _mode_len and height <= 0.0:
+				if held.get("spin", false):
+					_enter(Mode.SPIN, "spin")    # still held: keeps spinning
+				else:
+					_enter(Mode.SPIN_OUT, "spin_out")
+		Mode.CARD:
+			vel = vel.move_toward(Vector3.ZERO, snow_brake * delta)
+			if _mode_time >= _mode_len:
+				_skate()
 		Mode.FALL:
 			vel = vel.move_toward(Vector3.ZERO, 8.0 * delta)
 			if _mode_time >= _mode_len:
@@ -526,6 +556,9 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 		_drift(want, mag, air_accel * delta, maxf(vel.length(), air_speed))
 	elif mode == Mode.TURN:
 		_drift(want, mag, turn_accel * delta, maxf(vel.length(), air_speed))
+	elif mode == Mode.SPIN_ATTACK:
+		vel = vel.move_toward(Vector3.ZERO, 0.3 * delta)
+		_drift(want, mag, turn_accel * 0.7 * delta, maxf(vel.length(), air_speed))
 	elif mode == Mode.SPIN_IN or mode == Mode.SPIN or mode == Mode.SPIN_OUT:
 		_drift(want, mag, spin_accel * delta, maxf(vel.length(), 1.5))
 	elif mode == Mode.STOP:
@@ -542,6 +575,29 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	_feet_step(delta)
 	_cloth_step()
 
+
+## The spin attack: a quick crouch the other way, a whip of the flippers, a little hop, all in the
+## Blender clip; the sparkle swirl and ring are the scene's (it listens for `trick`).
+func _spin_attack() -> void:
+	_hopped = false
+	_attack_wait = attack_cool + SkaterAnim.length(model, "spin_attack")
+	_enter(Mode.SPIN_ATTACK, "spin_attack")
+
+
+## A judge holds up its card (the clip raises the flipper the card is in).
+func show_card() -> void:
+	if mode == Mode.SKATE:
+		_enter(Mode.CARD, "card_show")
+
+
+## Standing on snow, turns to face `dir` (a spectator watching a skater).
+func face_toward(dir: Vector3, delta: float) -> void:
+	var f := dir - up * dir.dot(up)
+	if f.length() < 0.01 or vel.length() > 0.3:
+		return
+	f = f.normalized()
+	var a := atan2(fwd.cross(f).dot(up), fwd.dot(f))
+	fwd = fwd.rotated(up, clampf(a, -3.0 * delta, 3.0 * delta)).normalized()
 
 func _skate() -> void:
 	mode = Mode.SKATE
@@ -726,6 +782,8 @@ func _move(delta: float) -> void:
 			if mode == Mode.AIR:
 				_enter(Mode.LAND, _jump + "_land")
 				_landing_spray()
+				if _jump != "hop":
+					trick.emit(_jump, vel.length() > 1.5)    # clean: it lands still gliding
 	# along the ground, carried over the curve
 	var p := position + vel * delta
 	var new_up := p.normalized()
@@ -766,6 +824,8 @@ func _follow_ground() -> void:
 
 func _bump_obstacles() -> void:
 	for o in obstacles:
+		if o.get("off", false):
+			continue                     # (a crystal broken and not yet grown back)
 		var at: Vector3 = o["at"]
 		var rad: float = o["radius"] + 0.35
 		var d := position - at
@@ -780,10 +840,11 @@ func _bump_obstacles() -> void:
 			position += n * (rad - dist)
 			var into := -vel.dot(n)
 			if into > 0.0:
-				if into > fall_speed and grounded() and mode == Mode.SKATE:
+				if into > fall_speed and grounded() and mode == Mode.SKATE and not o.get("soft", false):
 					vel = (vel + n * into * 1.3) * 0.35
 					_enter(Mode.FALL, "fall")
 					fell.emit()
+					trick.emit("fall", false)
 				else:
 					vel += n * into
 
@@ -978,6 +1039,8 @@ func puppet_step(delta: float, time: float) -> void:
 	var new_mode: int = s[5]
 	if mode == Mode.AIR and new_mode == Mode.LAND:
 		_landing_spray()
+	if new_mode == Mode.SPIN_ATTACK and mode != Mode.SPIN_ATTACK:
+		SpinFx.burst(get_parent(), global_position, up)
 	mode = new_mode as Mode
 	var flags: int = s[7]
 	backward = flags & 1 != 0

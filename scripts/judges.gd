@@ -1,0 +1,128 @@
+class_name Judges
+extends Node3D
+## Panels of judges: penguins standing on snow by the ice who turn to watch the player and, when it
+## lands a trick near enough and in view, each hold up a score card (a number 1-10, nothing else).
+## The card is a Blender model (tools/build_props.py) held in the right flipper; raising it is the
+## Blender clip `card_show`. Higher for triples, clean landings and tricks in quick succession,
+## low for falls. Local to each game: online, every player's own judges react to that player.
+
+const CARD := preload("res://models/props/score_card.glb")
+const NUMBERS := preload("res://textures/props/card_numbers.png")
+## Which bare snow islands (Planet.ISLANDS) have a panel, and which way round from the island's
+## middle the panel stands (radians).
+const PANELS := [[8, 0.4], [10, 2.2], [13, 4.1], [11, 5.3]]
+const PER_PANEL := 2
+## How far the player can be for a panel to watch it and score its tricks (m).
+const RANGE := 15.0
+const BASE := {"axel": 5, "axel2": 7, "axel3": 9, "spin_attack": 6}
+
+var player: Skater
+## Penguins bump off the judges (added here as soft obstacles).
+var obstacles: Array = []
+
+var _judges: Array = []              # {skater, card, material, panel, wait, score}
+var _recent: Array = []              # times of the player's last tricks (for quick succession)
+var _clock := 0.0
+
+
+func _ready() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 909
+	for pi in PANELS.size():
+		var isl: Array = Planet.ISLANDS[PANELS[pi][0]]
+		var c := Planet.dir_of(isl[0], isl[1])
+		var side := c.cross(Vector3(0.3, 1.0, 0.2)).normalized().rotated(c, PANELS[pi][1])
+		var reach := (float(isl[2]) - 1.0) / Planet.R_ICE
+		var spot := (c * cos(reach) + side * sin(reach)).normalized()
+		var across := spot.cross(side).normalized()
+		for j in PER_PANEL:
+			var s := Skater.new()
+			s.name = "Judge%d_%d" % [pi, j]
+			s.look = Skater.random_look(rng.randi())
+			s.cloth_number = 200 + pi * 4 + j
+			add_child(s)
+			var at := (spot + across * (j - (PER_PANEL - 1) * 0.5) * 0.8 / Planet.R_ICE).normalized() * Planet.R_ICE
+			s.place(at, side)
+			obstacles.append({"at": s.global_position, "radius": 0.3, "soft": true})
+			var bone := BoneAttachment3D.new()
+			s._skeleton.add_child(bone)
+			bone.bone_name = "flipper_r"
+			var card: Node3D = CARD.instantiate()
+			bone.add_child(card)
+			card.top_level = true          # placed each frame: at the flipper's tip, upright, facing out
+			card.visible = false
+			var mat := StandardMaterial3D.new()
+			mat.albedo_texture = NUMBERS
+			mat.vertex_color_use_as_albedo = true
+			mat.roughness = 0.7
+			for mi in card.find_children("*", "MeshInstance3D", true, false):
+				(mi as MeshInstance3D).material_override = mat
+			_judges.append({"skater": s, "card": card, "hand": bone, "material": mat, "panel": pi, "wait": -1.0, "score": 0, "rng": rng.randi()})
+
+
+## Hooked to the player's `trick` signal.
+func on_trick(name: String, clean: bool) -> void:
+	if player == null:
+		return
+	_recent = _recent.filter(func(t): return _clock - t < 4.0)
+	var quick := _recent.size()
+	_recent.append(_clock)
+	var base := 0
+	if name == "fall":
+		base = 2
+	elif BASE.has(name):
+		base = BASE[name] + (1 if clean else -1) + mini(quick, 2)
+	else:
+		return
+	for j in _judges:
+		var s: Skater = j["skater"]
+		if not _sees(s):
+			continue
+		var r := randi_range(-1, 1) if name != "fall" else randi_range(-1, 0)
+		j["score"] = clampi(base + r, 1, 10)
+		j["wait"] = randf_range(0.35, 0.8)     # each takes its own moment to make up its mind
+
+
+## In range and in front of it (it turns to watch, so mostly yes once the player is near).
+func _sees(s: Skater) -> bool:
+	var d := player.global_position - s.global_position
+	if d.length() > RANGE or d.dot(s.up) < -3.0:
+		return false
+	var flat := (d - s.up * d.dot(s.up)).normalized()
+	return flat.dot(s.fwd) > 0.2
+
+
+func _physics_process(delta: float) -> void:
+	_clock += delta
+	var none := {}
+	for j in _judges:
+		var s: Skater = j["skater"]
+		if player != null:
+			var d := player.global_position - s.global_position
+			if d.length() < RANGE * 1.3 and s.mode == Skater.Mode.SKATE:
+				s.face_toward(d, delta)
+		if j["wait"] >= 0.0:
+			j["wait"] -= delta
+			if j["wait"] < 0.0 and s.mode == Skater.Mode.SKATE:
+				_set_number(j, j["score"])
+				s.show_card()
+		(j["card"] as Node3D).visible = s.mode == Skater.Mode.CARD
+		s.drive(delta, Vector3.ZERO, none, none)
+
+
+func _process(_delta: float) -> void:
+	for j in _judges:
+		var card: Node3D = j["card"]
+		if not card.visible:
+			continue
+		var s: Skater = j["skater"]
+		var hand: Transform3D = (j["hand"] as Node3D).global_transform
+		var tip := hand.origin + hand.basis.y.normalized() * 0.16 + s.up * 0.06
+		var face := (s.fwd - s.up * s.fwd.dot(s.up)).normalized()
+		card.global_transform = Transform3D(Basis(s.up.cross(face), s.up, face).scaled(Vector3.ONE * 1.6), tip)
+
+
+## Shows number n (1-10) on the card: its face's UVs moved to that cell of the numbers texture.
+func _set_number(j: Dictionary, n: int) -> void:
+	var cell := clampi(n, 1, 10) - 1
+	(j["material"] as StandardMaterial3D).uv1_offset = Vector3((cell % 4) / 4.0, (cell / 4) / 3.0, 0.0)

@@ -18,6 +18,10 @@ var _hold_time := 0.0
 var _chain_goal := 0               # how many more axels to chain off the landings
 var _back_time := 0.0              # seconds left skating backward
 var _pace := 1.0
+var _watch_next := false           # once it gets to its snow island, it stands and watches
+var _watching := 0.0               # seconds left watching the skaters from the snow
+var _shuffle := 0.0                # seconds until it shuffles a step or two while watching
+var _shuffle_to := Vector3.ZERO
 
 
 func _init(s: Skater, seed_value: int) -> void:
@@ -35,6 +39,8 @@ func think(delta: float) -> Array:
 	var held := {}
 	_target_time -= delta
 	var up := s.up
+	if _watching > 0.0 or (_watch_next and s.walking and (_target - s.position).length() < 1.6):
+		return _watch(delta)
 	var to_t := _target.normalized() - up * _target.normalized().dot(up)
 	if to_t.length() < 2.5 / Planet.R_ICE or _target_time <= 0.0:
 		_pick_target()
@@ -83,7 +89,7 @@ func think(delta: float) -> Array:
 ## few minutes it goes all the way round), sometimes up onto a snow island and back.
 func _pick_target() -> void:
 	var here := skater.position.normalized() if skater.position.length() > 1.0 else Vector3.UP
-	var snow := _rng.randf() < 0.2
+	var snow := _rng.randf() < 0.3
 	for _try in 60:
 		var side := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
 		side = side - here * side.dot(here)
@@ -98,6 +104,51 @@ func _pick_target() -> void:
 			return
 	_target = here * Planet.R_ICE
 	_target_time = 1.0
+
+
+## A spectator on the snow (the user: "some CPU penguins spend time on snow patches"): stands
+## turned to the nearest skater going by, now and then waddles a step or two, then after a while
+## goes back to the ice.
+func _watch(delta: float) -> Array:
+	var s := skater
+	if _watching <= 0.0:
+		_watch_next = false
+		_watching = _rng.randf_range(10.0, 28.0)
+		_shuffle = _rng.randf_range(2.0, 5.0)
+		_shuffle_to = Vector3.ZERO
+	_watching -= delta
+	if _watching <= 0.0:
+		_pick_target()
+		_watch_next = false
+		return [Vector3.ZERO, {}, {}]
+	var want := Vector3.ZERO
+	_shuffle -= delta
+	if _shuffle_to != Vector3.ZERO:
+		var to := _shuffle_to - s.position
+		to -= s.up * to.dot(s.up)
+		if to.length() < 0.3 or _shuffle < -2.0 or Planet.inside_pond(_shuffle_to) > -0.6:
+			_shuffle_to = Vector3.ZERO
+			_shuffle = _rng.randf_range(3.0, 7.0)
+		else:
+			want = to.normalized() * 0.4
+	elif _shuffle <= 0.0:
+		var side := s.fwd.rotated(s.up, _rng.randf_range(-PI, PI))
+		_shuffle_to = s.position + side * _rng.randf_range(0.6, 1.6)
+	else:
+		# watch whoever is skating nearest
+		var best: Skater = null
+		var best_d := 14.0
+		for o in others:
+			var other := o as Skater
+			if other == s or other == null or other.walking:
+				continue
+			var d := other.position.distance_to(s.position)
+			if d < best_d:
+				best_d = d
+				best = other
+		if best != null:
+			s.face_toward(best.position - s.position, delta)
+	return [want, {}, {}]
 
 
 ## A push away from trees and other penguins near where it's heading.

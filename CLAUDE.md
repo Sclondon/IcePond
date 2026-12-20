@@ -214,6 +214,35 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Checked: `tests/kinds_look.gd` (all nine dressed, front and three-quarter), `tests/cloth_probe.gd` (tails move
   back at speed and out in the air against the clip alone).
 
+### Decision: spin attack, ice crystals, snow watchers, judges (the user's asks via the coordinator, 2026-12-19; Claude's how)
+- Spin attack (Mario-style feel, our own look): holding spin past `spin_hold` now starts `Mode.SPIN_ATTACK`
+  (clip `spin_attack`: a quick crouch the other way, then the flippers whip out wide as it whips round into the
+  spin pose) with a little hop (`attack_hop` 2.8 m/s) at 0.12 s, a swirl of sparkles and a ring of frosty air
+  (`SpinFx`, standard materials, no new shader), a small camera jolt (`SkateCam`), keeping its speed and
+  steering (`_drift` at 0.7 of a turn-around's). Still held after it: the ordinary spin carries on; let go: the
+  spin-out. Cooldown `attack_cool` 0.6 s after the clip; held during it gives the plain spin. Tap still turns
+  round. Puppets show the effects when their mode turns to it; CPU penguins' held spins are spin attacks too.
+- Ice crystals (`IceCrystals`): 26 clusters (three Blender models, `tools/build_props.py` ->
+  `models/props/crystals.glb`, vertex colours deep blue to pale, one translucent standard material with rim and a
+  faint glow, the ice's palette), seeded spots on ice and snow clear of trees and the start, the same in every
+  game. A penguin in the spin attack or a spin within ~1 m of one breaks it: 14 Blender shards fly out (gravity
+  to the planet's centre, bounce, slide, shrink away), a sparkle burst, a 0.07 s hit-pause for the player's own.
+  Back after 25 s, growing in over half a second. Penguins bump off a standing cluster but are never knocked
+  over by one (`"soft"` obstacles; `"off"` while broken). No reward or counter (the coordinator: tell them if
+  smashing needs one). Liquid Metal's crystal.gd / crystal_fall.gd were looked at, not used: code-built meshes,
+  their own shaders, a falling hazard.
+- Snow watchers: a CPU penguin heading for a snow island (3 in 10 of its picks) stands there 10-28 s turned to
+  the nearest skater going by, shuffles a step now and then, then goes back to the ice (`SkaterBot._watch`).
+- Judges (`Judges`): four panels of two penguins (random kinds and clothes) on bare snow islands 8, 10, 11 and
+  13, facing out over the ice, turning to watch the player within 15 m. When the player lands an axel, spin
+  attacks or falls within 15 m and in front of them, each holds up a card after its own 0.35-0.8 s: the Blender
+  card (`models/props/score_card.glb`, a board on a handle in the right flipper) with its face's UVs moved to
+  a cell of `textures/props/card_numbers.png` (1-10, drawn once in Blender), raised by the Blender clip
+  `card_show`. Scores: single 5, double 7, triple 9, spin attack 6; +1 clean (still gliding on landing), -1
+  not; +1 or +2 for tricks in quick succession (within 4 s); each judge +-1; a fall 1-2. Local only: online,
+  each game's judges react to its own player.
+- Checked by `tests/stage_look.gd` (pictures: the spin attack's ring and sparkles, a crystal smashed, the cards).
+
 ### Decision: the ice (Claude's pick)
 - What: the ice is a thin transparent shell (`ice_surface` in pond.glb) over real models of the bed and the frozen
   things. One shader (`shaders/ice.gdshader`) draws the shell: tint, transparency that rises at glancing angles,

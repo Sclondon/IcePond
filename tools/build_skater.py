@@ -659,6 +659,44 @@ def spin_out(f):
     return p
 
 
+def spin_attack(f):
+    """The spin attack (the user: "more like marios spin attack with some oomph weight and effects";
+    our own move): a quick coil and crouch the other way (frames 0-3), then the flippers whip out wide
+    and the body springs up (3-7) as it whips round, reaching the spin's own speed (45 degrees a
+    frame) by frame 5, ending in the spin pose so the held spin carries straight on."""
+    crouch = P(lean=18, drop=0.13, neck=-10, head=-6, fr=flip_spec(14, 30, -10), fl=flip_spec(14, 30, -10),
+               foot_r=foot_spec(x=0.03, yaw=6), foot_l=foot_spec(x=0.03, yaw=6))
+    if f <= 3:
+        k = sm(f / 3.0)
+        p = mix(glide(0), crouch, k)
+        p["yaw"] = -14 * k
+        return p
+    n = f - 3
+    k = sm(n / 4.0)
+    p = mix(crouch, spin_pose(1.0), k)
+    whip = math.sin(math.pi * min(1.0, n / 5.0))
+    for side in ("fr", "fl"):
+        p[side] = flip_spec(lerp(p[side]["spread"], 112, whip), lerp(p[side]["sweep"], 4, whip), 0)
+    p["drop"] -= 0.05 * whip
+    p["head"] -= 6 * whip
+    p["yaw"] = -14 + (11.25 * n * n if n <= 2 else 45 + 45 * (n - 2)) * (1 + 14 / 360.0)
+    return p
+
+
+def card_show(f):
+    """A judge holds up its score card (the card hangs off the right flipper in the game): up over
+    frames 0-6, held high with a little bob to frame 48, down by 58; stands on the snow throughout."""
+    up = sm(f / 6.0) * (1 - sm((f - 48) / 10.0))
+    b = math.sin(cyc(f, 24))
+    p = snow_idle(f)
+    p["fr"] = flip_spec(lerp(20, 128, up), lerp(4, -38, up), 0)
+    p["head"] = lerp(p["head"], -10, up)
+    p["drop"] += 0.006 * b * up
+    p["roll"] = lerp(p["roll"], 4, up)
+    p["sway"] = lerp(p["sway"], -0.015, up)
+    return p
+
+
 def fall(f):
     if f < 6:
         w = math.sin(f * 1.7)
@@ -799,6 +837,8 @@ def build_clips():
     make_clip("spin_in", 12, spin_in, False)
     make_clip("spin", 8, spin_loop, True)
     make_clip("spin_out", 12, spin_out, False)
+    make_clip("spin_attack", 15, spin_attack, False)
+    make_clip("card_show", 59, card_show, False)
     make_clip("fall", 20, fall, False)
     make_clip("get_up", 20, get_up, False)
 
