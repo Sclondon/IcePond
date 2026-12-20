@@ -52,15 +52,23 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var lean_pull := 7.0
 ## Speed (m/s) where it starts to tuck down while coasting; fully tucked near top speed.
 @export var tuck_from := 5.0
-## Strides a second when slow (quick pumping) and near top speed (long held glides).
-@export var stride_quick := 1.4
-@export var stride_slow := 0.75
+## The stride, as Liquid Metal's (mercury_model.gd PUMP_RATE / HOLD_SLOW / HOLD_FAST): the clip's
+## pump between pushes plays at `pump_slow` x its own speed when slow, up to `pump_fast` x at
+## speed; each push's end (the leg out, gliding on the other) is held `hold_slow` s when slow, up
+## to `hold_fast` s at speed. So: short quick shuffles getting going, a snap of a push and a long
+## glide on one foot at speed. Turning hard it holds the push into the turn till it straightens.
+@export var pump_slow := 1.0
+@export var pump_fast := 2.2
+@export var hold_slow := 0.04
+@export var hold_fast := 0.8
+## Cruising: above this share of top speed it stops pushing and glides (tucks), till it drops
+## under `push_again`.
+@export var cruise := 0.9
+@export var push_again := 0.78
 @export_group("Moves")
 ## Hockey stop deceleration (m/s^2) and the least speed it needs.
 @export var stop_decel := 15.0
 @export var stop_min_speed := 1.2
-## Holding the spin button longer than this (seconds) turns the turn-around into a spin.
-@export var spin_hold := 0.2
 ## A spin keeps going while the button is held, at least and at most this long (seconds).
 @export var spin_min := 0.25
 @export var spin_max := 6.0
@@ -68,6 +76,12 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 @export var fall_speed := 3.5
 ## Speed of a hop on snow off the ground (m/s): 4 is about a third of a metre high.
 @export var hop_rise := 4.0
+## The jump's arc (the user: "more natural and fluid with an apex"): rising, gravity x `rise_grav`; near
+## the top (rise speed within `hang_speed`) x `hang_grav`, a slight hang; falling x `fall_grav`.
+@export var rise_grav := 1.0
+@export var hang_grav := 0.5
+@export var hang_speed := 2.0
+@export var fall_grav := 1.45
 ## Seconds around touching down in which a jump press chains the next axel (before and after).
 @export var chain_early := 0.15
 @export var chain_late := 0.22
@@ -85,6 +99,8 @@ enum Mode { SKATE, TURN, STOP, TAKEOFF, AIR, LAND, SPIN_IN, SPIN, SPIN_OUT, FALL
 ## The spin attack (holding spin): the little hop it makes (m/s up), how long before another (s).
 @export var attack_hop := 2.8
 @export var attack_cool := 0.6
+## A held spin brakes to a stop this hard (m/s^2): quick but smooth.
+@export var spin_brake := 7.0
 
 const MODEL_LIFT := 0.700         # the feet's lowest point is this far below the model's origin
 ## Axel clip sets for single, double and triple.
@@ -123,7 +139,11 @@ var _clip := ""
 var _jump := ""
 var _mode_time := 0.0
 var _mode_len := 0.0
+var _mode_time_clip := 0.0          # time into the clip as played (the air clip runs at its own pace)
 var _phase := 0.0
+var _rate := 1.0                   # the stride clip's playback rate now (stride_rate)
+var _cruising := false
+const HOLD_WINDOW := Vector2(-0.03, 0.06)   # round each push's end: the stretch that is held
 var _moving := 0.0
 var _lean := 0.0
 var _roll := 0.0
@@ -139,9 +159,19 @@ var _foot_rest := 0.137            # the foot bones' height over the ice at rest
 var _down := [false, false]        # each foot on the ice now
 var _was_on_ground := true
 var _jump_buffer := 0.0            # seconds left on a jump pressed just before touching down
+var _jump_back := false            # it took off skating backward
+var _air_rate := 1.0               # the air clip's speed, so its turns end as it lands
+var _puppet_rising := false
 var _pivot := 0.0                  # radians still to turn during a chained takeoff
 var _pond_depth := 1.0             # metres inside the pond's edge (negative outside)
 var _attack_wait := 0.0           # seconds until another spin attack
+var _attack_back := false          # skating backward when the spin attack started (it comes out the other way)
+## The effects of its spin attack and jumps (SpinFx, made once and reused).
+var fx: SpinFx
+var _body_mat: ShaderMaterial
+var _flash := 0.0
+var _tips_kind := ""
+var _tips_local := []
 var _hopped := false
 
 const CLOTHES := preload("res://models/penguin/penguin_clothes_albedo.png")
@@ -169,6 +199,9 @@ func _ready() -> void:
 		var e := _make_spray()
 		add_child(e)
 		_sprays.append(e)
+	fx = SpinFx.new()
+	fx.skater = self
+	add_child(fx)
 
 
 func kind() -> String:
@@ -304,6 +337,7 @@ func _dress() -> void:
 		look.erase("earmuffs")
 	var skel := model.get_node("penguin_rig/Skeleton3D")
 	var body_mat := _cel(load("res://models/penguin/penguin_%s.png" % kind()), false)
+	_body_mat = body_mat
 	(skel.get_node("penguin") as MeshInstance3D).set_surface_override_material(0, body_mat)
 	for piece in PIECES:
 		var mi := skel.get_node_or_null(piece) as MeshInstance3D
@@ -438,22 +472,19 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				_start_jump(0)
 			elif walking:
 				pass                        # on snow: no spins, turn-arounds or stops
-			elif pressed.get("spin", false) or pressed.get("turn", false):
-				# one button (the user's call): a tap turns round, held it becomes a spin. The turn
-				# starts at once, so a tap feels instant; still held after spin_hold, it spins
-				_enter(Mode.TURN, "turn_bf" if backward else "turn_fb")
-				_turn_goal = -fwd
-			elif pressed.get("stop", false) and spd > stop_min_speed:
-				_enter(Mode.STOP, "stop_back" if backward else "stop")
-		Mode.TURN:
-			if held.get("spin", false) and _mode_time >= spin_hold * turn_rate:
-				# held: the spin attack (the user: "more like marios spin attack"), or a plain spin
-				# while it cools down
+			elif pressed.get("spin", false):
+				# a tap: the spin attack at once, and it comes out facing the other way (the user: "tap
+				# is both spin attack and reverse direction"); still held, it keeps spinning, and the
+				# spin-out turns it round. While it cools down, a plain spin (also turning it round)
+				_attack_back = backward
 				if _attack_wait <= 0.0:
 					_spin_attack()
 				else:
 					_enter(Mode.SPIN_IN, "spin_in")
-			elif _mode_time >= _mode_len:
+			elif pressed.get("stop", false) and spd > stop_min_speed:
+				_enter(Mode.STOP, "stop_back" if backward else "stop")
+		Mode.TURN:
+			if _mode_time >= _mode_len:
 				backward = not backward
 				fwd = _turn_goal
 				if spd > 0.5:
@@ -477,8 +508,9 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				if _jump == "hop":
 					rise = hop_rise
 				else:
-					var air_len := SkaterAnim.length(model, _jump + "_air")
-					rise = Planet.GRAVITY * air_len * 0.5
+					# as long in the air as the clip (on flat ice); then the clip is kept in step
+					rise = _rise_for(SkaterAnim.length(model, _jump + "_air"))
+					fx.jump("air")
 				height = 0.01
 				_enter(Mode.AIR, _jump + "_air")
 		Mode.AIR:
@@ -491,23 +523,30 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 			elif _mode_time >= _mode_len:
 				chain = 0
 				if axel and not walking:    # (landed on snow: it walks on facing its way)
-					backward = true
+					# a half turn more than whole ones: it lands the other way round from its takeoff
+					backward = not _jump_back
 					if spd > 0.5:
-						fwd = -vel.normalized()
+						fwd = -vel.normalized() if backward else vel.normalized()
 				_skate()
 		Mode.SPIN_IN:
-			vel = vel.move_toward(Vector3.ZERO, 2.0 * delta)
+			vel = vel.move_toward(Vector3.ZERO, spin_brake * delta)
 			if _mode_time >= _mode_len:
 				_enter(Mode.SPIN, "spin")
 		Mode.SPIN:
-			vel = vel.move_toward(Vector3.ZERO, 3.0 * delta)
+			# held: a spin on the spot (the user: "Holding spin should stop your movement"): it
+			# brakes to a stop, spraying ice, and the stick does not move it
+			vel = vel.move_toward(Vector3.ZERO, spin_brake * delta)
 			if (_mode_time >= spin_min and not held.get("spin", false)) or _mode_time >= spin_max \
 					or (_mode_time > 0.15 and pressed.get("spin", false)):    # press again to come out early
 				_enter(Mode.SPIN_OUT, "spin_out")
 		Mode.SPIN_OUT:
 			vel = vel.move_toward(Vector3.ZERO, 2.0 * delta)
 			if _mode_time >= _mode_len:
-				backward = false
+				# out the other way round from how it went in: forward <-> backward, still going
+				# the same way
+				backward = not _attack_back
+				if vel.length() > 0.5:
+					fwd = -vel.normalized() if backward else vel.normalized()
 				_skate()
 		Mode.SPIN_ATTACK:
 			# the crouch (0.12 s), then the whip and a little hop; it keeps its speed and steering
@@ -516,7 +555,6 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 				rise = attack_hop
 				height = maxf(height, 0.01)
 				trick.emit("spin_attack", true)
-				SpinFx.burst(get_parent(), global_position, up)
 			if _mode_time >= _mode_len and height <= 0.0:
 				if held.get("spin", false):
 					_enter(Mode.SPIN, "spin")    # still held: keeps spinning
@@ -559,7 +597,7 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	elif mode == Mode.SPIN_ATTACK:
 		vel = vel.move_toward(Vector3.ZERO, 0.3 * delta)
 		_drift(want, mag, turn_accel * 0.7 * delta, maxf(vel.length(), air_speed))
-	elif mode == Mode.SPIN_IN or mode == Mode.SPIN or mode == Mode.SPIN_OUT:
+	elif mode == Mode.SPIN_OUT:
 		_drift(want, mag, spin_accel * delta, maxf(vel.length(), 1.5))
 	elif mode == Mode.STOP:
 		_drift(want, mag, spin_accel * delta, vel.length())     # steers the slide, never speeds it up
@@ -567,8 +605,18 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 		vel = vel.move_toward(Vector3.ZERO, (0.1 if not walking else snow_brake * 0.5) * delta)
 
 	_animate(delta)
-	tree.advance(delta * (turn_rate if mode == Mode.TURN else 1.0))
+	_air_rate = 1.0
+	if mode == Mode.AIR and _jump != "hop":
+		_air_rate = _air_clip_rate()
+	tree.advance(delta * (turn_rate if mode == Mode.TURN else _air_rate))
+	_mode_time_clip += delta * _air_rate
 	_root_motion()
+	if mode == Mode.SPIN_OUT and vel.length() > 0.5:
+		# ease round to come out facing the new way (the snap at the end is then nothing)
+		var goal := -vel.normalized() if not _attack_back else vel.normalized()
+		var k := clampf(_mode_time / maxf(_mode_len, 0.01), 0.0, 1.0)
+		var a := atan2(fwd.cross(goal).dot(up), fwd.dot(goal))
+		fwd = fwd.rotated(up, a * k * k).normalized()
 	_move(delta)
 	_bump_obstacles()
 	_apply_transform(delta)
@@ -582,7 +630,46 @@ func _spin_attack() -> void:
 	_hopped = false
 	_attack_wait = attack_cool + SkaterAnim.length(model, "spin_attack")
 	_enter(Mode.SPIN_ATTACK, "spin_attack")
+	fx.play()
 
+
+## Where the two flipper tips are in the world now (right, left): for the effects.
+func flipper_tips() -> Array:
+	if _tips_kind != _model_kind:
+		# each kind's flipper tip, from its body shapes (cloth_pieces.gd), in the bone's own space
+		_tips_kind = _model_kind
+		_tips_local = []
+		var shapes: Dictionary = ClothPieces.KINDS[kind()]["shapes"]
+		for n in ["flipper_r", "flipper_l"]:
+			var i := _skeleton.find_bone(n)
+			var tip: Vector3 = shapes[n]["b"] if shapes.has(n) else (shapes["flipper_l"]["b"] as Vector3) * Vector3(-1, 1, 1)
+			_tips_local.append(_skeleton.get_bone_global_rest(i).affine_inverse() * tip)
+	var out := []
+	for k in 2:
+		var i := _skeleton.find_bone(["flipper_r", "flipper_l"][k])
+		out.append(_skeleton.global_transform * _skeleton.get_bone_global_pose(i) * (_tips_local[k] as Vector3))
+	return out
+
+
+## The top of its head in the world now (from its body shapes in cloth_pieces.gd).
+func head_top() -> Vector3:
+	var sh: Dictionary = ClothPieces.KINDS[kind()]["shapes"]["nape"]
+	var i := _skeleton.find_bone(sh["bone"])
+	var local: Vector3 = _skeleton.get_bone_global_rest(i).affine_inverse() * (sh["b"] as Vector3)
+	return _skeleton.global_transform * _skeleton.get_bone_global_pose(i) * local + up * float(sh["rb"])
+
+
+## The radius of its head (the body shape round the top of it).
+func head_radius() -> float:
+	return float(ClothPieces.KINDS[kind()]["shapes"]["nape"]["rb"])
+
+
+## Brightens the body for a moment (0..1): the flash of a spin attack or a landing.
+func flash(k: float) -> void:
+	if _body_mat == null or absf(k - _flash) < 0.01:
+		return
+	_flash = k
+	_body_mat.set_shader_parameter(&"tint", Color(1, 1, 1) * (1.0 + 0.7 * k))
 
 ## A judge holds up its card (the clip raises the flipper the card is in).
 func show_card() -> void:
@@ -610,6 +697,7 @@ func _skate() -> void:
 func _enter(m: Mode, clip: String) -> void:
 	mode = m
 	_mode_time = 0.0
+	_mode_time_clip = 0.0
 	_mode_len = SkaterAnim.length(model, clip)
 	_set_state(clip)
 
@@ -646,17 +734,17 @@ func _drift(want: Vector3, mag: float, push: float, top: float) -> void:
 ## On snow a hop. On ice an axel: a single, or (chained off a landing) the double or triple. An axel
 ## takes off forward, so going backward it swings round during the takeoff.
 func _start_jump(level: int) -> void:
+	# it jumps from just where it faces, forward or backward (the user: "when you jump he faces the
+	# same direction every time before spinning when he should just do it from where hes facing"; it
+	# used to swing round to forward first)
 	_pivot = 0.0
+	_jump_back = backward
 	if walking:
 		_jump = "hop"
 		chain = 0
 	else:
 		chain = level
 		_jump = AXELS[level]
-		if backward:
-			backward = false
-			var goal := vel.normalized() if vel.length() > 0.5 else -fwd
-			_pivot = atan2(fwd.cross(goal).dot(up), fwd.dot(goal))
 	_enter(Mode.TAKEOFF, _jump + "_takeoff")
 
 
@@ -695,12 +783,17 @@ func _skate_step(delta: float, mag: float, ang: float) -> void:
 	var trav := travel()
 	vel = vel.lerp(trav * spd, 1.0 - exp(-grip_ice * delta))
 	# pushing: strides when the stick is held roughly the way it's going
-	var pushing := mag > 0.3 and absf(ang) < 1.3 and spd < top
-	stride = move_toward(stride, 1.0 if pushing else 0.0, delta * (3.0 if pushing else 1.6))
-	_phase = fmod(_phase + delta * cadence(), 1.0)
+	if spd > top * cruise:
+		_cruising = true
+	elif spd < top * push_again:
+		_cruising = false
+	var pushing := mag > 0.3 and absf(ang) < 1.3 and not _cruising
+	stride = move_toward(stride, 1.0 if pushing else 0.0, delta * (3.0 if pushing else 2.5))
+	_rate = stride_rate()
+	_phase = fmod(_phase + delta * _rate, 1.0)
 	var half := fmod(_phase, 0.5)
 	var pulse := sin(PI * half / 0.4) if half < 0.4 else 0.0
-	var gain := push * stride * pulse * (1.0 - clampf(spd / top, 0.0, 1.0) * 0.6)
+	var gain := push * stride * pulse * (1.0 - clampf(spd / top, 0.0, 1.0) * 0.6) * maxf(_rate, 1.0)   # (a quicker pump is a harder push)
 	if spd < 0.2 and pushing:
 		vel = trav * 0.2
 	vel += trav * gain * delta
@@ -734,8 +827,11 @@ func _animate(delta: float) -> void:
 	tree.set("parameters/f_lean/blend_position", Vector2(_lean, _tuck))
 	tree.set("parameters/b_lean/blend_position", _lean)
 	tree.set("parameters/f_stride/blend_position", _long)
-	tree.set("parameters/f_rate/scale", cadence())
-	tree.set("parameters/b_rate/scale", cadence())
+	if puppet:
+		_rate = stride_rate()
+		_phase = fmod(_phase + delta * _rate, 1.0)
+	tree.set("parameters/f_rate/scale", _rate)
+	tree.set("parameters/b_rate/scale", _rate)
 	# waddling: idle, walk and run by speed, played so the standing foot keeps pace with the ground
 	tree.set("parameters/w_speed/blend_position", spd)
 	tree.set("parameters/w_rate/scale", waddle_rate(spd))
@@ -745,11 +841,28 @@ func _animate(delta: float) -> void:
 	_roll = lerpf(_roll, roll_goal, 1.0 - exp(-6.0 * delta))
 
 
-## Strides a second against the clip's own (one a second), after Liquid Metal's "pump, then hold
-## the glide": quick pumping strides while slow or pushing hard, long held ones near top speed.
+## How fast the stride clip plays this instant (against its own speed), Liquid Metal's way: the pump
+## between pushes quick (quicker the faster it goes), then each push's end crawled through so it is
+## held a while: barely at all from a standstill, `hold_fast` s at speed. Pushes end at 0.4 and 0.9
+## of the 1 s clip (right foot, then left: build_skater.py stride_foot). Into a hard turn it stops
+## right there, on the push into the turn, till the turn ends.
+func stride_rate() -> float:
+	var fast := smoothstep(1.0, top_forward * 0.85, vel.length())
+	var rate := lerpf(pump_slow, pump_fast, fast) * (1.0 + absf(steer) * 0.3)
+	var hold := lerpf(hold_slow, hold_fast, fast)
+	for end in [0.4, 0.9]:
+		var d: float = _phase - end
+		if d > HOLD_WINDOW.x and d < HOLD_WINDOW.y:
+			rate = (HOLD_WINDOW.y - HOLD_WINDOW.x) / hold
+			var inside: bool = end == (0.9 if steer > 0.0 else 0.4)
+			if absf(steer) > 0.45 and inside and d > 0.0:
+				rate = 0.0
+	return rate
+
+
+## The stride clip's playback rate now (tests read it).
 func cadence() -> float:
-	var k := clampf(vel.length() / top_forward, 0.0, 1.0)
-	return lerpf(stride_quick, stride_slow, smoothstep(0.0, 0.85, k))
+	return _rate
 
 
 ## How fast the waddle plays so its standing foot moves back exactly as fast as the ground goes by.
@@ -775,7 +888,10 @@ func _move(delta: float) -> void:
 	# up and down
 	if mode == Mode.AIR or height > 0.0:
 		height += rise * delta
-		rise -= Planet.GRAVITY * delta
+		var was := rise
+		rise -= _gravity(rise) * delta
+		if was > 0.0 and rise <= 0.0 and mode == Mode.AIR and _jump != "hop":
+			fx.jump("apex", chain + 1)
 		if height <= 0.0:
 			height = 0.0
 			rise = 0.0
@@ -783,6 +899,7 @@ func _move(delta: float) -> void:
 				_enter(Mode.LAND, _jump + "_land")
 				_landing_spray()
 				if _jump != "hop":
+					fx.jump("land", chain + 1)
 					trick.emit(_jump, vel.length() > 1.5)    # clean: it lands still gliding
 	# along the ground, carried over the curve
 	var p := position + vel * delta
@@ -910,7 +1027,7 @@ func _feet_step(delta: float) -> void:
 			elif spd > 1.0 and mode == Mode.SKATE:
 				# the pushing foot bites in: shavings off its side and behind
 				_burst(at, out.normalized() * 0.8 - travel() * 0.5 + up * 0.5, 10 + int(stride * 10.0), 1.5 + spd * 0.25)
-		if down and mode == Mode.STOP and spd > 0.6 and _stop_spray <= 0.0:
+		if down and (mode == Mode.STOP or mode == Mode.SPIN or mode == Mode.SPIN_IN) and spd > 0.6 and _stop_spray <= 0.0:
 			_burst(at, vel.normalized() + out.normalized() * 0.4 + up * 0.45, 14, 2.0 + spd * 0.35, 25.0)
 		if scratch.is_valid():
 			var marks := on_ice and not walking and down
@@ -921,6 +1038,48 @@ func _feet_step(delta: float) -> void:
 
 
 ## Both feet land: a ring of shavings (on snow, a puff).
+## Gravity for a rise speed: the arc's quick rise, its hang at the top and its quicker fall.
+func _gravity(r: float) -> float:
+	if r > hang_speed:
+		return Planet.GRAVITY * rise_grav
+	if r > -hang_speed:
+		return Planet.GRAVITY * hang_grav
+	return Planet.GRAVITY * fall_grav
+
+
+## How long it stays up from the ground with rise speed r (on level ice).
+func _airtime(r: float, h := 0.0) -> float:
+	var t := 0.0
+	var dt := 1.0 / 120.0
+	while t < 4.0:
+		h += r * dt
+		r -= _gravity(r) * dt
+		t += dt
+		if h <= 0.0:
+			break
+	return t
+
+
+## The rise speed that keeps it up for t seconds.
+func _rise_for(t: float) -> float:
+	var lo := 0.5
+	var hi := 30.0
+	for _i in 18:
+		var mid := (lo + hi) * 0.5
+		if _airtime(mid) < t:
+			lo = mid
+		else:
+			hi = mid
+	return (lo + hi) * 0.5
+
+
+## The air clip's speed now, so it finishes its turns just as it lands, however high the jump
+## (a ramp, a launcher): what is left of the clip over what is left of the flight.
+func _air_clip_rate() -> float:
+	var left_clip := maxf(_mode_len - _mode_time_clip, 0.0)
+	var left_air := maxf(_airtime(rise, height) - 1.0 / 240.0, 0.02)
+	return clampf(left_clip / left_air, 0.25, 3.0)
+
 func _landing_spray() -> void:
 	for i in _feet.size():
 		var at: Vector3 = _foot(i)[0]
@@ -1039,8 +1198,14 @@ func puppet_step(delta: float, time: float) -> void:
 	var new_mode: int = s[5]
 	if mode == Mode.AIR and new_mode == Mode.LAND:
 		_landing_spray()
+		fx.jump("land", 1.0)
+	elif new_mode == Mode.AIR and mode != Mode.AIR:
+		fx.jump("air")
+	if mode == Mode.AIR and h < height and _puppet_rising:
+		fx.jump("apex", 1.0)
+	_puppet_rising = mode == Mode.AIR and h >= height
 	if new_mode == Mode.SPIN_ATTACK and mode != Mode.SPIN_ATTACK:
-		SpinFx.burst(get_parent(), global_position, up)
+		fx.play()
 	mode = new_mode as Mode
 	var flags: int = s[7]
 	backward = flags & 1 != 0

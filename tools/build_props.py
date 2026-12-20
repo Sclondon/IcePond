@@ -10,10 +10,10 @@ shards they break into (shard_0..2, a few cm to 20 cm). Six-sided shards with a 
 facets, vertex colours deep blue at the foot to pale at the tips (the ice's palette). Each
 cluster's origin is at its foot, +Z (Godot +Y) along the ground's normal.
 
-Score card: a white board with a red rim on a short wooden handle, the face UV-mapped to one cell
+Score card: a big plain square panel (white face, red rim) held overhead in both flippers, the face UV-mapped to one cell
 of the numbers texture (a 4x3 grid of cells, the number in each: 1-10, then 0, then blank); the
-game moves the UVs to the cell it wants. Origin at the bottom of the handle (where the flipper
-holds it), the face toward -Y (Godot +Z).
+game moves the UVs to the cell it wants. Origin at the middle of the
+panel's lower edge (where the flippers hold it), the face toward -Y (Godot +Z).
 """
 import bpy
 import bmesh
@@ -136,15 +136,15 @@ def crystal_material():
 # --- the score card ------------------------------------------------------------------------------
 
 CELLS = (4, 3)                       # columns, rows in the numbers texture
-CARD_W, CARD_H = 0.26, 0.22          # the board (m)
-HANDLE = 0.16
+CARD_W, CARD_H = 0.62, 0.62          # the panel (m): about a penguin's head and chest (they are 1.2-1.7 m in the model), read from the ice
+BOLD = None
 
 
 def numbers_texture():
     """Draws the numbers 1-10, 0 and a blank into a 4x3 grid: a dark numeral on white inside a red
     rim, one card face a cell. Rendered once with Blender's text (Workbench, flat colours)."""
     scene = bpy.context.scene
-    cw, ch = 256, 224
+    cw, ch = 256, 256
     scene.render.engine = "BLENDER_WORKBENCH"
     scene.display.shading.light = "FLAT"
     scene.display.shading.color_type = "MATERIAL"
@@ -155,6 +155,9 @@ def numbers_texture():
     scene.world = bpy.data.worlds.new("w")
     scene.world.color = (0.75, 0.12, 0.14)
     labels = [str(n) for n in range(1, 11)] + ["0", ""]
+    bold_path = "C:/Windows/Fonts/ariblk.ttf"     # Arial Black, only drawn into the texture once
+    global BOLD
+    BOLD = bpy.data.fonts.load(bold_path) if os.path.exists(bold_path) else None
     white = bpy.data.materials.new("white")
     white.diffuse_color = (0.97, 0.96, 0.93, 1)
     ink = bpy.data.materials.new("ink")
@@ -175,7 +178,9 @@ def numbers_texture():
             t.data.body = label
             t.data.align_x = "CENTER"
             t.data.align_y = "CENTER"
-            t.data.size = ch / 100.0 * (0.72 if len(label) == 1 else 0.6)
+            t.data.size = ch / 100.0 * (0.8 if len(label) == 1 else 0.62)
+            if BOLD is not None:
+                t.data.font = BOLD          # big bold numerals
             t.data.extrude = 0
             t.data.materials.append(ink)
             made.append(t)
@@ -196,13 +201,14 @@ def numbers_texture():
 
 
 def card():
-    """The board (its face mapped to cell 0, "1") on a handle, origin at the handle's foot."""
+    """A plain square panel held overhead in both flippers (its face mapped to cell 0, "1"), no
+    handle; origin at the middle of its lower edge."""
     me = bpy.data.meshes.new("score_card")
     bm = bmesh.new()
     uv = bm.loops.layers.uv.new("UVMap")
     col = bm.loops.layers.color.new("Col")
-    t = 0.012
-    z0 = HANDLE
+    t = 0.016
+    z0 = 0.0
     # board: a thin box, its -Y face carries the number; the rest is plain red rim
     def box(x0, x1, y0, y1, za, zb, colour, face_uv):
         vs = {}
@@ -227,7 +233,6 @@ def card():
                     loop[uv].uv = (1.0 / CELLS[0] * 0.02, 1.0 - 1.0 / CELLS[1] * 0.02)   # the rim's red corner
                 loop[col] = colour
     box(-CARD_W / 2, CARD_W / 2, -t, t, z0, z0 + CARD_H, (1, 1, 1, 1), True)
-    box(-0.012, 0.012, -0.012, 0.012, 0.0, z0 + 0.02, (0.55, 0.36, 0.2, 1), False)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(me)
     bm.free()

@@ -2,12 +2,13 @@ class_name Judges
 extends Node3D
 ## Panels of judges: penguins standing on snow by the ice who turn to watch the player and, when it
 ## lands a trick near enough and in view, each hold up a score card (a number 1-10, nothing else).
-## The card is a Blender model (tools/build_props.py) held in the right flipper; raising it is the
-## Blender clip `card_show`. Higher for triples, clean landings and tricks in quick succession,
+## The card is a Blender model (tools/build_props.py), a big square panel held overhead in both
+## flippers; raising it is the Blender clip `card_show`. Higher for triples, clean landings and tricks in quick succession,
 ## low for falls. Local to each game: online, every player's own judges react to that player.
 
 const CARD := preload("res://models/props/score_card.glb")
 const NUMBERS := preload("res://textures/props/card_numbers.png")
+const CARD_GRIP := 0.08             # how far up the panel's sides the flipper tips hold it (m)
 ## Which bare snow islands (Planet.ISLANDS) have a panel, and which way round from the island's
 ## middle the panel stands (radians).
 const PANELS := [[8, 0.4], [10, 2.2], [13, 4.1], [11, 5.3]]
@@ -44,12 +45,9 @@ func _ready() -> void:
 			var at := (spot + across * (j - (PER_PANEL - 1) * 0.5) * 0.8 / Planet.R_ICE).normalized() * Planet.R_ICE
 			s.place(at, side)
 			obstacles.append({"at": s.global_position, "radius": 0.3, "soft": true})
-			var bone := BoneAttachment3D.new()
-			s._skeleton.add_child(bone)
-			bone.bone_name = "flipper_r"
 			var card: Node3D = CARD.instantiate()
-			bone.add_child(card)
-			card.top_level = true          # placed each frame: at the flipper's tip, upright, facing out
+			s.add_child(card)
+			card.top_level = true          # placed each frame: overhead, its lower edge between the flipper tips
 			card.visible = false
 			var mat := StandardMaterial3D.new()
 			mat.albedo_texture = NUMBERS
@@ -57,7 +55,7 @@ func _ready() -> void:
 			mat.roughness = 0.7
 			for mi in card.find_children("*", "MeshInstance3D", true, false):
 				(mi as MeshInstance3D).material_override = mat
-			_judges.append({"skater": s, "card": card, "hand": bone, "material": mat, "panel": pi, "wait": -1.0, "score": 0, "rng": rng.randi()})
+			_judges.append({"skater": s, "card": card, "material": mat, "panel": pi, "wait": -1.0, "score": 0, "rng": rng.randi()})
 
 
 ## Hooked to the player's `trick` signal.
@@ -108,18 +106,28 @@ func _physics_process(delta: float) -> void:
 				s.show_card()
 		(j["card"] as Node3D).visible = s.mode == Skater.Mode.CARD
 		s.drive(delta, Vector3.ZERO, none, none)
+		_hold_card(j)
 
 
-func _process(_delta: float) -> void:
-	for j in _judges:
-		var card: Node3D = j["card"]
-		if not card.visible:
-			continue
+## Places the panel on the judge's pose of this tick (after it has been animated).
+func _hold_card(j: Dictionary) -> void:
+	var card: Node3D = j["card"]
+	if card.visible:
 		var s: Skater = j["skater"]
-		var hand: Transform3D = (j["hand"] as Node3D).global_transform
-		var tip := hand.origin + hand.basis.y.normalized() * 0.16 + s.up * 0.06
+		# the panel overhead in both flippers (the user: "should just be square panels they hold over
+		# their head with both hands"): its lower edge between the two flipper tips, which grip it a
+		# little up its sides, upright, its face out the way the judge faces
+		var tips: Array = s.flipper_tips()
+		var mid: Vector3 = (tips[0] + tips[1]) * 0.5
 		var face := (s.fwd - s.up * s.fwd.dot(s.up)).normalized()
-		card.global_transform = Transform3D(Basis(s.up.cross(face), s.up, face).scaled(Vector3.ONE * 1.6), tip)
+		var foot := mid - s.up * CARD_GRIP
+		# held up in front of the head, never through it: its plane clear of the head's front
+		var r := s.head_radius()
+		var head := s.head_top() - s.up * r
+		var ahead := (head - foot).dot(face) + r + 0.04
+		if ahead > 0.0:
+			foot += face * ahead
+		card.global_transform = Transform3D(Basis(s.up.cross(face), s.up, face), foot)
 
 
 ## Shows number n (1-10) on the card: its face's UVs moved to that cell of the numbers texture.

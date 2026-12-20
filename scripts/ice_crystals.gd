@@ -35,19 +35,20 @@ func _ready() -> void:
 	for c in scene.find_children("*", "MeshInstance3D", true, false):
 		_meshes[String(c.name)] = (c as MeshInstance3D).mesh
 	scene.free()
-	# the ice's look: translucent blue, glassy, a faint glow from inside (colour in the vertex colours)
+	# the ice's look, opaque (the user: "the crystals dont properly sort": see-through ones drew in the
+	# wrong order against each other and the ice): the colour in the vertex colours, deep at the foot
+	# to pale at the tips, a bright rim at glancing angles and a glow from inside fake the translucency,
+	# and being opaque they sort exactly and cost less on phones
 	_material = StandardMaterial3D.new()
 	_material.vertex_color_use_as_albedo = true
-	_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_material.albedo_color = Color(1, 1, 1, 0.78)
 	_material.roughness = 0.08
 	_material.metallic_specular = 0.9
 	_material.rim_enabled = true
-	_material.rim = 0.6
-	_material.rim_tint = 0.2
+	_material.rim = 1.0
+	_material.rim_tint = 0.1
 	_material.emission_enabled = true
-	_material.emission = Color(0.12, 0.3, 0.5)
-	_material.emission_energy_multiplier = 0.6
+	_material.emission = Color(0.18, 0.42, 0.7)
+	_material.emission_energy_multiplier = 0.55
 	_place()
 
 
@@ -158,15 +159,7 @@ func _smash(c: Dictionary, by: Skater) -> void:
 		_shards.append({"node": sh, "vel": v, "spin": spin, "life": randf_range(1.6, 2.4)})
 	SpinFx.sparkles(self, at + up * 0.5, up)
 	smashed.emit(at, by)
-	if by == player:
-		_hit_pause()
 
-
-## A moment's stop on the hit (the game runs at a crawl for a few hundredths of a second).
-func _hit_pause() -> void:
-	Engine.time_scale = 0.05
-	await get_tree().create_timer(0.07, true, false, true).timeout
-	Engine.time_scale = 1.0
 
 
 ## Shards fly, fall toward the planet's centre, bounce and slide on the ground, then shrink away.

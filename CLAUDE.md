@@ -47,6 +47,16 @@ On the arcade as **Waddle Waltz** (2026-12-19). The user's calls since, in their
   network looks too) and "some should be wearing nothing" (a quarter bare: Claude's pick of the share).
 - "we should have all penguin types, and the scarves need cloth physics so that react and flap in the wind while
   skating" (see "Decision: every kind of penguin, and cloth on the scarf and bobble").
+- "How come he just always plays the skate animation at the same rate? Did you implement the liquid metal
+  mechanics like I asked?" (see "Decision: the skating pose follows speed and turns").
+- "the spin attack only happens when you hold when its supposed to be on tap", then "No, tap is both spin attack
+  and reverse direction" and "Holding spin should stop your movement" (see "One spin button").
+- "The spin attack effects look lame and also cause a hitch in the frame rate", "the crystals dont properly
+  sort", "when you jump he faces the same direction every time before spinning when he should just do it from
+  where hes facing", "the timing needs to be more natural and fluid with an apex with effects rather than
+  robotic" (see "Decision: the spin attack's and jumps' effects, opaque crystals").
+- "The score cards they hold up are too small, should just be square panels they hold over their head with
+  both hands" (see the judges, below).
 
 ## Bug: "it just starts glitching out" (fixed 2026-12-19)
 
@@ -161,8 +171,12 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   never sped up). The facing turns with the path, on top of whatever turn the clip's root motion is doing, so a
   jump lands and a turn-around ends facing the new way. Takeoff timing is unchanged (the user: the jump wasn't
   late). Turn-arounds play 1.6x (`turn_rate`, ~0.4 s). Only the fall and getting up lock the stick.
-- One spin button: a press starts the turn-around at once; still held after `spin_hold` 0.2 s it becomes the
-  spin, which lasts while held (at least `spin_min` 0.25 s) and ends with the spin-out on release.
+- One spin button (the user, 2026-12-19: "No, tap is both spin attack and reverse direction" and "Holding spin
+  should stop your movement"): a press is the spin attack at once; let go, it spins out facing the other way
+  (forward <-> backward, still going the same way: the spin-out eases round to it), so it is also the turn
+  round. Held, it carries on spinning on the spot, braking to a stop (`spin_brake` 7 m/s^2, spraying ice; the
+  stick does not move it), and spins out (turned round) on release. While the attack cools down a press gives
+  the plain spin. The turn-around clips (turn_fb, turn_bf) are no longer played (kept in the model).
 - Checked with `tests/jump_probe.gd` (each move with the stick held to one side, then let go): single axel
   bends 73 degrees, double 170, turn-around 43, spin 71, stop 136 against 90; let go, 0.
 - Like Mario's air control: weaker than on the ground, can curve and slow but not reverse at once.
@@ -176,9 +190,22 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Clips added: `stride_fast` (long pushes far out, deep crouch, flippers swinging behind; same 24-frame timing as
   `stride` so they blend in step), `tuck`, `tuck_l`, `tuck_r` (the tucked glide near top speed).
 - Tree: coasting is a BlendSpace2D, lean x (carve_l/glide/carve_r) by tuck y (tuck_l/tuck/tuck_r); striding a
-  BlendSpace1D stride -> stride_fast by speed, time-scaled to the cadence (`cadence()`: `stride_quick` 1.4 a
-  second slow, `stride_slow` 0.75 near top); the push pulses in code run on the same phase (reset when the state
-  starts), so the pushes land with the feet. Backward the same lean and cadence on the back clips.
+  BlendSpace1D stride -> stride_fast by speed, played at `stride_rate()` (below). Backward the same on the back
+  clips. The push pulses in code run on the same phase as the clip (both advanced by the same rate, reset when
+  the state starts), so the pushes land with the feet; a quicker pump pushes harder.
+- The stride rate, mirroring Liquid Metal's `mercury_model.gd` exactly in kind (its PUMP_RATE, HOLD_SLOW,
+  HOLD_FAST, LUNGE_WINDOW): there the run clip plays at a quick pump rate between lunges, and round each lunge
+  (a window -0.03..+0.06 s) it is crawled through so the lunge is held `hold` seconds, 0.06 s from a standstill
+  up to 0.9 s at top speed; the pump is faster from a standstill (effort) and in turns, and in a turn it stops
+  dead on the inside leg's lunge till the turn ends. Here: the pump plays at `pump_slow` 1.0 to `pump_fast` 2.2
+  x the clip by speed (x1.3 in a full turn), each push's end (0.4 and 0.9 of the clip, the leg out behind,
+  gliding on the other) is held `hold_slow` 0.04 s to `hold_fast` 0.8 s by speed, and steering hard it holds
+  the push into the turn. Let go of the stick, or above `cruise` 0.9 of top speed (till under `push_again`
+  0.78), it stops pushing (stride fades out in 0.4 s) and coasts in the glide / tuck pose. What was wrong before
+  (the user, 2026-12-19: "How come he just always plays the skate animation at the same rate? Did you implement
+  the liquid metal mechanics like I asked?"): the clip played at one even rate that only went from 1.4 down to
+  0.75 with speed, and with no held glide it read as one constant rate in play.
+  `tests/stride_log.gd` prints speed, stride, the rate and lean through push, cruise, let go, turn, backward.
 - Lean comes from the turn's sideways pull, turn rate x speed (`lean_pull` 7 m/s^2 = full carve), not the stick;
   the code's extra body roll the same. Tuck by speed from `tuck_from` 5 m/s. All eased (exp, 2.5-8 a second).
 - Waddle: the clips' own walking speeds are 0.66 and 1.20 m/s (longer steps, quicker cycles: 16 and 12 frames);
@@ -215,18 +242,20 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   back at speed and out in the air against the clip alone).
 
 ### Decision: spin attack, ice crystals, snow watchers, judges (the user's asks via the coordinator, 2026-12-19; Claude's how)
-- Spin attack (Mario-style feel, our own look): holding spin past `spin_hold` now starts `Mode.SPIN_ATTACK`
+- Spin attack (Mario-style feel, our own look): a press of spin (it was holding; the user: "the spin attack only
+  happens when you hold when its supposed to be on tap") starts `Mode.SPIN_ATTACK`
   (clip `spin_attack`: a quick crouch the other way, then the flippers whip out wide as it whips round into the
-  spin pose) with a little hop (`attack_hop` 2.8 m/s) at 0.12 s, a swirl of sparkles and a ring of frosty air
-  (`SpinFx`, standard materials, no new shader), a small camera jolt (`SkateCam`), keeping its speed and
-  steering (`_drift` at 0.7 of a turn-around's). Still held after it: the ordinary spin carries on; let go: the
-  spin-out. Cooldown `attack_cool` 0.6 s after the clip; held during it gives the plain spin. Tap still turns
-  round. Puppets show the effects when their mode turns to it; CPU penguins' held spins are spin attacks too.
+  spin pose) with a little hop (`attack_hop` 2.8 m/s) at 0.12 s, the effects below and a quick widening of the
+  view (`SkateCam`, +6 degrees of FOV easing back over 0.35 s; it was a shake), keeping its speed and
+  steering (`_drift` at 0.7 of a turn-around's). Still held after it: the spin on the spot carries on; let go:
+  the spin-out, turned round (see "One spin button"). Cooldown `attack_cool` 0.6 s after the clip; a press
+  during it gives the plain spin. Puppets show the effects when their mode turns to it; CPU penguins' held spins are spin attacks too.
 - Ice crystals (`IceCrystals`): 26 clusters (three Blender models, `tools/build_props.py` ->
-  `models/props/crystals.glb`, vertex colours deep blue to pale, one translucent standard material with rim and a
-  faint glow, the ice's palette), seeded spots on ice and snow clear of trees and the start, the same in every
+  `models/props/crystals.glb`, vertex colours deep blue to pale, one opaque standard material, its translucency faked by a
+  bright rim and a glow from inside, the ice's palette: see "Crystals opaque" below), seeded spots on ice and snow clear of trees and the start, the same in every
   game. A penguin in the spin attack or a spin within ~1 m of one breaks it: 14 Blender shards fly out (gravity
-  to the planet's centre, bounce, slide, shrink away), a sparkle burst, a 0.07 s hit-pause for the player's own.
+  to the planet's centre, bounce, slide, shrink away), a sparkle burst. (There was a 0.07 s hit-pause for the
+  player's own: removed, it read as a hitch.)
   Back after 25 s, growing in over half a second. Penguins bump off a standing cluster but are never knocked
   over by one (`"soft"` obstacles; `"off"` while broken). No reward or counter (the coordinator: tell them if
   smashing needs one). Liquid Metal's crystal.gd / crystal_fall.gd were looked at, not used: code-built meshes,
@@ -236,12 +265,52 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
 - Judges (`Judges`): four panels of two penguins (random kinds and clothes) on bare snow islands 8, 10, 11 and
   13, facing out over the ice, turning to watch the player within 15 m. When the player lands an axel, spin
   attacks or falls within 15 m and in front of them, each holds up a card after its own 0.35-0.8 s: the Blender
-  card (`models/props/score_card.glb`, a board on a handle in the right flipper) with its face's UVs moved to
+  card (`models/props/score_card.glb`, a big plain square panel, 0.5 m, held over the head in both flippers, its lower edge between the
+  flipper tips: the user, "The score cards they hold up are too small, should just be square panels they hold
+  over their head with both hands"; bold numerals, Arial Black drawn into the texture once) with its face's UVs moved to
   a cell of `textures/props/card_numbers.png` (1-10, drawn once in Blender), raised by the Blender clip
   `card_show`. Scores: single 5, double 7, triple 9, spin attack 6; +1 clean (still gliding on landing), -1
   not; +1 or +2 for tricks in quick succession (within 4 s); each judge +-1; a fall 1-2. Local only: online,
   each game's judges react to its own player.
 - Checked by `tests/stage_look.gd` (pictures: the spin attack's ring and sparkles, a crystal smashed, the cards).
+
+### Decision: the spin attack's and jumps' effects, opaque crystals (the user's calls, 2026-12-19; Claude's how)
+- The user: "The spin attack effects look lame and also cause a hitch in the frame rate", "the crystals dont
+  properly sort", "when you jump he faces the same direction every time before spinning when he should just do
+  it from where hes facing", "the timing needs to be more natural and fluid with an apex with effects rather
+  than robotic".
+- Effects (`SpinFx`, one per penguin, made with it and reused: nothing is made at the moment of a move): a
+  swoosh ribbon trailing both flipper tips as they whip round (an ImmediateMesh rebuilt each tick from the
+  tips' last 0.16 s, bright at the tip, fading toward the body), a flat ring of frost spreading over the ice,
+  star sparkles flung out with drag and twinkling as they fade (a four-pointed star with a soft glow, painted
+  once in code into a texture), a spray of ice off the surface, a soft glow and the penguin's own colours lit
+  up for a moment (`Skater.flash`, the body material's tint). Jumps: a glint at the top of the arc, a spiral
+  of sparkles off the flipper tips through the air, a ring, spray and flash on landing, bigger for doubles and
+  triples. Four standard materials (unshaded, additive) shared by all; no new shader. Puppets get the same.
+  No sound (the game has none yet).
+- The hitch: the old effects made new nodes, a fresh material and a torus on every attack (a shader compile
+  the first time, worst on the web), and a crystal smash froze the game for 0.07 s (`Engine.time_scale`). Now
+  `SpinFx.prewarm` draws every effect material once at load, tiny, in front of the camera (the usual way to
+  move a first-use compile into loading), the effects are pooled per penguin and the hit-pause is gone.
+  `tests/attack_frames.gd` (windowed) prints the longest frame round three spin attacks: 17-18 ms before and
+  after on this PC (the hitch showed on the web build, where compiles are slow).
+- Trap: a code-made `ImageTexture` without mipmaps read as empty on Compatibility when the material samples
+  with mipmaps (the default), so the effect textures call `generate_mipmaps()`.
+- Crystals opaque: see-through crystals drew in the wrong order against each other, the ice shell and the
+  penguins (sorting of transparent things is per object, by distance). They are opaque now and fake the
+  translucency with a strong rim and a glow from inside on the vertex colours: they sort exactly, cost less on
+  phones, and still read as ice (the usual answer when transparent sorting fails; a depth pre-pass would still
+  let one cluster's back faces show through its front).
+- Jumps start from where the penguin faces: a jump from backward skating used to swing round to forward during
+  the takeoff (`_pivot`), so every jump turned to face the way it was going (away from the camera) first. Now
+  it takes off just as it faces, forward or backward, and lands the other way round (an axel is 1.5, 2.5 or
+  3.5 turns). `tests/jump_yaw.gd` logs the facing the frames either side of takeoff at four headings both ways.
+- The arc: gravity x `rise_grav` 1.0 going up, x `hang_grav` 0.5 while the rise speed is within `hang_speed`
+  2 m/s of zero (a slight hang at the top), x `fall_grav` 1.45 coming down: a snappy rise, a hang, a quicker
+  fall (Mario-style; the usual platformer arc). The takeoff speed is solved so the time in the air is the air
+  clip's length on level ice (`_rise_for`), and in the air the clip's speed is set each tick to what is left of
+  it over what is left of the flight (`_air_clip_rate`), so the turns always finish as it lands, however high.
+  The air clips already ease the turn in and out with the flippers pulled in tight in the middle.
 
 ### Decision: the ice (Claude's pick)
 - What: the ice is a thin transparent shell (`ice_surface` in pond.glb) over real models of the bed and the frozen

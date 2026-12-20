@@ -15,10 +15,10 @@ Web build: `"$G" --headless --path . --export-release "Web" build/index.html`, c
 | --- | --- | --- | --- |
 | stick (left half, wherever the thumb lands) | WASD / arrows | left stick | skate that way; holding it pushes strides, steering carves |
 | big button (an up arrow) | Space | A | jump: an axel; press again right as it lands for a double, then a triple. On snow, a hop |
-| spiral | E or Q | X or Y | tap: turn round between forward and backward skating; hold: spin until let go |
+| spiral | E or Q | X or Y | tap: spin attack, coming out turned round (forward <-> backward); hold: spin on the spot, braking to a stop, until let go |
 | an X | Shift | B | hockey stop |
 
-The stick steers in every move: in the air, spins, turn-arounds and stops.
+The stick steers in every move (in the air, the spin attack, stops) except a held spin, which stops you on the spot.
 
 On the snow the penguin waddles (walks at the stick's pace); back on the ice it slides again. Hitting a tree fast
 knocks it over.

@@ -95,6 +95,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.current = true
 	cam.snap()
+	SpinFx.prewarm(self, cam)     # the effects' shaders compiled now, not at the first spin
 	_falling_snow()
 	var ui := CanvasLayer.new()
 	add_child(ui)

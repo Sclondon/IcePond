@@ -684,16 +684,22 @@ def spin_attack(f):
 
 
 def card_show(f):
-    """A judge holds up its score card (the card hangs off the right flipper in the game): up over
-    frames 0-6, held high with a little bob to frame 48, down by 58; stands on the snow throughout."""
-    up = sm(f / 6.0) * (1 - sm((f - 48) / 10.0))
+    """A judge holds its score panel up over its head in both flippers (the user: "should just be
+    square panels they hold over their head with both hands"): both flippers swing up and a little
+    forward over frames 0-7, held high with a little bob to frame 48, down by 58; stands on the snow
+    throughout, looking up and out at the ice under it. The game puts the panel's lower edge between
+    the flipper tips."""
+    up = sm(f / 7.0) * (1 - sm((f - 48) / 10.0))
     b = math.sin(cyc(f, 24))
     p = snow_idle(f)
-    p["fr"] = flip_spec(lerp(20, 128, up), lerp(4, -38, up), 0)
-    p["head"] = lerp(p["head"], -10, up)
+    for side in ("fr", "fl"):
+        p[side] = flip_spec(lerp(20, 152, up), lerp(4, -22, up), 0)
+    p["head"] = lerp(p["head"], -4, up)
+    p["head_yaw"] = lerp(p["head_yaw"], 0, up)
+    p["lean"] = lerp(p["lean"], -3, up)
     p["drop"] += 0.006 * b * up
-    p["roll"] = lerp(p["roll"], 4, up)
-    p["sway"] = lerp(p["sway"], -0.015, up)
+    p["roll"] = lerp(p["roll"], 0, up)
+    p["sway"] = lerp(p["sway"], 0, up)
     return p
 
 

@@ -60,7 +60,7 @@ func think(delta: float) -> Array:
 	if _back_time > 0.0:
 		_back_time -= delta
 		if _back_time <= 0.0 and s.mode == Skater.Mode.SKATE and s.backward and not s.walking:
-			pressed["spin"] = true    # a tap: turn round
+			pressed["spin"] = true    # a tap: spin attack, coming out turned round
 	# chain the axels: press right as it lands
 	if s.mode == Skater.Mode.LAND and _chain_goal > 0 and s.chain < 2:
 		pressed["jump"] = true
@@ -74,7 +74,7 @@ func think(delta: float) -> Array:
 			var c := _rng.randf()
 			_chain_goal = 2 if c < 0.2 else (1 if c < 0.5 else 0)
 		elif roll < 0.6 and not s.backward and spd > 2.0:
-			pressed["spin"] = true    # a tap: turn round
+			pressed["spin"] = true    # a tap: spin attack, coming out turned round
 			_back_time = _rng.randf_range(2.0, 5.0)
 		elif roll < 0.8 and spd < 4.0:
 			pressed["spin"] = true

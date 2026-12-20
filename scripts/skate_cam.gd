@@ -51,11 +51,10 @@ func _place() -> void:
 	var target := skater.global_position + _up * aim_up - _behind * aim_ahead
 	global_position = skater.global_position + _behind * far + _up * lift
 	look_at(target, _up)
-	# the spin attack's little jolt as the flippers whip round
-	if skater.mode == Skater.Mode.SPIN_ATTACK:
-		var t: float = skater._mode_time - 0.12
-		if t > 0.0 and t < 0.22:
-			var k := (1.0 - t / 0.22) * 0.07
-			global_position += _up * sin(t * 70.0) * k + global_basis.x * cos(t * 55.0) * k * 0.6
 	keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
 	fov = 68.0 if portrait else 55.0
+	# the spin attack's punch: a quick widening of the view as the flippers whip out, easing back
+	if skater.mode == Skater.Mode.SPIN_ATTACK:
+		var t: float = skater._mode_time - SpinFx.WHIP + 0.03
+		if t > 0.0 and t < 0.35:
+			fov += 6.0 * minf(t / 0.04, 1.0) * pow(1.0 - t / 0.35, 2.0)
