@@ -2,7 +2,7 @@ extends SceneTree
 ## Looks pond.glb over: checks every mesh for inside-out faces (winding against its normals), that
 ## the open sheets face away from the planet.s centre, that the ice.s UVs are
 ## 0.5 + 0.5 * theta * (cos phi, sin phi), and that the painted
-## parts carry vertex colours; then renders four views into one picture (ice hidden):
+## parts carry vertex colours, the pond fish too; then renders four views into one picture (ice hidden):
 ##
 ##     godot --path . --audio-driver Dummy --position 400,1500 --resolution 1600x900 -s res://tools/pond_look.gd -- --out=<png>
 ##
@@ -13,7 +13,7 @@ const VIEWS := [
 	[Vector3(0, 46, 9), Vector3(0, 22, 0)],                  # above the pond
 	[Vector3(0, 12, 72), Vector3(0, 0, 0)],                  # the whole planet from the side
 	[Vector3(22, -62, 18), Vector3(0, 0, 0)],                # the far side
-	[Vector3(5.9, 21.75, 3.5), Vector3(5.39, 20.97, 2.94)], # close over the mitten
+	[Vector3(3.9, 23.2, 3.7), Vector3(2.75, 21.55, 2.65)],  # close over the perch, frozen in (PondFish)
 ]
 
 var bad := 0
@@ -33,6 +33,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var scene: Node3D = (load("res://models/pond/pond.glb") as PackedScene).instantiate()
 	root.add_child(scene)
+	PondFish.populate(scene)
 	await process_frame
 	for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 		_check(mi)

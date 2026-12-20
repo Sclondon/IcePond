@@ -1,0 +1,18 @@
+Pond fish frozen in the ice (scripts/pond_fish.gd). Copied 2026-12-19 from GameCommon, unchanged: each is the
+creature component's baked game model and its baked picture (GameCommon godot/baked-look, baked in Gulp).
+
+yellow_perch.res          godot/yellow-perch/files/creatures/yellow_perch/baked/yellow_perch_0_da508b93.res
+yellow_perch_paint.png    godot/yellow-perch/files/creatures/yellow_perch/baked/yellow_perch_paint.png
+northern_pike.res         godot/northern-pike/files/creatures/northern_pike/baked/northern_pike_0_42f11c1a.res
+northern_pike_paint.png   godot/northern-pike/files/creatures/northern_pike/baked/northern_pike_paint.png
+cutthroat_trout.res       godot/cutthroat-trout/files/creatures/cutthroat_trout/baked/cutthroat_trout_0_f9922ecf.res
+cutthroat_trout_paint.png godot/cutthroat-trout/files/creatures/cutthroat_trout/baked/cutthroat_trout_paint.png
+walleye.res               godot/walleye/files/creatures/walleye/baked/walleye_0_8ebeb444.res
+walleye_paint.png         godot/walleye/files/creatures/walleye/baked/walleye_paint.png
+carp.res                  godot/carp/files/creatures/carp/baked/carp_0_b0538692.res
+carp_common_paint.png     godot/carp/files/creatures/carp/baked/carp_type0_s13_paint.png   (common carp)
+carp_kohaku_paint.png     godot/carp/files/creatures/carp/baked/carp_type1_s110_paint.png  (kohaku koi)
+carp_gold_paint.png       godot/carp/files/creatures/carp/baked/carp_type3_s13_paint.png   (yamabuki ogon koi)
+
+If a component is re-baked in GameCommon, copy its new files over these (the mesh names carry a hash: rename to
+the plain names above).

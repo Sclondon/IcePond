@@ -97,13 +97,19 @@ func _run() -> void:
 		print("TREE variant=%d low=%s bulbs=%d light_tris=%d ornaments=%d orn_tris=%d" % [t.variant, t.low,
 			lights.bulb_count() if lights else 0, lights.triangle_count() if lights else 0,
 			orn.count() if orn else 0, orn.triangle_count() if orn else 0])
+		var needles := t.find_child("Needles", true, false) as MeshInstance3D
+		var snow_tris := 0
+		for m in t.find_child("Snow", true, false).find_children("*", "MeshInstance3D", true, false):
+			if (m as MeshInstance3D).visible:
+				snow_tris += (m as MeshInstance3D).mesh.get_faces().size() / 3
+		print("  needles %d, snow %d triangles" % [needles.mesh.get_faces().size() / 3, snow_tris])
 	quit()
 
 
 func _winding() -> int:
 	var total_bad := 0
 	for key in ["a", "b", "c"]:
-		var scene: Node = (load("res://models/trees/tree_%s.glb" % key) as PackedScene).instantiate()
+		var scene: Node = (load("res://models/trees/snow_%s.glb" % key) as PackedScene).instantiate()
 		for mi in scene.find_children("*", "MeshInstance3D", true, false):
 			var mesh: Mesh = (mi as MeshInstance3D).mesh
 			var bad := 0

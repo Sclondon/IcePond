@@ -18,7 +18,7 @@ arc from the pole (theta = |(x, z)| / R_ICE, phi = atan2(z, x)) and h is metres 
 ice's sphere; place() wraps them onto the planet along its normals.
 
 Objects: ice_surface (the cap, UV = 0.5 + 0.5 * theta * (cos phi, sin phi)), pond_bed,
-ground (the whole rest of the sphere), snowbanks, rim_rocks, and frozen_* (fish, minnows,
+ground (the whole rest of the sphere), snowbanks, rim_rocks, and frozen_* (no fish: see scripts/pond_fish.gd;
 weed clumps, stones, a branch with leaves, a mitten). Colours are vertex colours; ground and
 snowbanks are drawn by the game's snow shader, which ignores their material.
 """
@@ -623,15 +623,10 @@ def build_rocks(mat):
 
 def build_frozen(life, wool, earth):
     out = []
-    # fish, each frozen mid-swim: (kind, Godot point, yaw, tail bend, nose pitch)
-    a = Accum("frozen_perch_1"); fish(a, "perch", (-6.0, -0.55, 2.0), 0.6, 0.35, 0.05); out.append(a.make(life))
-    a = Accum("frozen_perch_2"); fish(a, "perch", (8.0, -0.8, -5.0), 2.4, -0.3, -0.08); out.append(a.make(life))
-    a = Accum("frozen_trout"); fish(a, "trout", (-3.0, -0.42, -6.0), -0.4, 0.4, 0.03); out.append(a.make(life))
-    a = Accum("frozen_minnows")
-    for k, (dx, dz, dy, yaw) in enumerate([(0, 0, 0, 1.2), (0.16, 0.08, 0.03, 1.25), (-0.12, 0.1, -0.02, 1.15),
-                                            (0.05, 0.22, 0.01, 1.3), (-0.06, -0.14, 0.04, 1.1)]):
-        fish(a, "minnow", (2.0 + dx, -0.33 + dy, 8.0 + dz), yaw, 0.3 * (1 if k % 2 else -1))
-    out.append(a.make(life))
+    # (The stylised fish that were here, frozen_perch_1/2, frozen_trout and frozen_minnows, are retired: the user,
+    # 2026-12-19, "Same with the fish we have assets for that". The real fish are GameCommon's baked creatures,
+    # placed by scripts/pond_fish.gd. `fish()` above is kept, unused; the old model is
+    # models/pond/retired/pond_stylised_fish.glb.)
     # weed clumps rising from the bed
     for k, (x, z, top) in enumerate([(-11.0, 4.0, -0.35), (10.0, 6.0, -0.3), (-4.0, 9.0, -0.45), (12.5, -3.0, -0.35),
                                      (-9.0, -7.5, -0.4)]):
