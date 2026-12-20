@@ -74,6 +74,7 @@ func _new_skater(look: Dictionary, is_puppet: bool) -> Skater:
 	s.obstacles = obstacles
 	s.scratch = trails.mark
 	s.scratch_id = 2 * _scratch_next
+	s.cloth_number = _scratch_next + 1
 	_scratch_next += 1
 	world.add_child(s)
 	if is_puppet:
@@ -132,7 +133,11 @@ func _add_puppet(e: Dictionary) -> void:
 	var id := int(e.get("id", 0))
 	if id == 0 or id == me or puppets.has(id) or _owns(id):
 		return
-	puppets[id] = _new_skater(Skater.look_from_net(e.get("look")), true)
+	# a CPU penguin's look (species, clothes or none) comes from its id and name, the same in every
+	# game in the room, so the game's own rules apply without the server knowing them
+	var look := Skater.random_look(hash(str(e.get("name", "")) + str(id))) if e.get("bot", false) \
+			else Skater.look_from_net(e.get("look"))
+	puppets[id] = _new_skater(look, true)
 
 
 func _owns(id: int) -> bool:

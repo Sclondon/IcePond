@@ -137,30 +137,81 @@ var _jump_buffer := 0.0            # seconds left on a jump pressed just before 
 var _pivot := 0.0                  # radians still to turn during a chained takeoff
 var _pond_depth := 1.0             # metres inside the pond's edge (negative outside)
 
-const BODY := preload("res://models/penguin/penguin_gentoo.png")
 const CLOTHES := preload("res://models/penguin/penguin_clothes_albedo.png")
 const CEL := preload("res://shaders/penguin_cel.gdshader")
+const Cloth := preload("res://scripts/cloth.gd")
+const ClothPieces := preload("res://scripts/cloth_pieces.gd")
+
+## Every kind of penguin (the user: "we should have all penguin types"): Fish & Slips' nine, each
+## its own model built with the same clips on its own body (tools/build_skater.py --kind=).
+const KINDS := ["gentoo", "adelie", "chinstrap", "emperor", "king", "little_blue", "macaroni", "magellanic", "royal"]
+
+## The player's own: its scarf and bobble are always worked out in full (others by distance).
+var main_cloth := false
+var cloth: SkeletonModifier3D
+var _model_kind := ""
+var cloth_number := 0
 
 
 func _ready() -> void:
 	visual = Node3D.new()
 	visual.name = "Visual"
 	add_child(visual)
-	model = (load("res://models/penguin/penguin_skater.glb") as PackedScene).instantiate()
-	model.position.y = MODEL_LIFT
-	visual.add_child(model)
-	_dress()
-	tree = SkaterAnim.build(model)
-	_skeleton = model.get_node("penguin_rig/Skeleton3D")
-	_feet = [_skeleton.find_bone("foot_r"), _skeleton.find_bone("foot_l")]
+	_make_model()
 	for i in 8:
 		var e := _make_spray()
 		add_child(e)
 		_sprays.append(e)
+
+
+func kind() -> String:
+	var k: String = look.get("kind", "gentoo")
+	return k if KINDS.has(k) else "gentoo"
+
+
+## Builds (or rebuilds, when the kind changes) the model, its AnimationTree and its cloth.
+func _make_model() -> void:
+	var k := kind()
+	if model != null:
+		model.queue_free()
+		model = null
+	_model_kind = k
+	var path := "res://models/penguin/penguin_skater%s.glb" % ("" if k == "gentoo" else "_" + k)
+	model = (load(path) as PackedScene).instantiate()
+	model.position.y = MODEL_LIFT
+	visual.add_child(model)
+	tree = SkaterAnim.build(model)
+	_skeleton = model.get_node("penguin_rig/Skeleton3D")
+	_feet = [_skeleton.find_bone("foot_r"), _skeleton.find_bone("foot_l")]
+	# scarf tails and the beanie's bobble: Fish & Slips' cloth (verlet chains on their bones)
+	var pieces := ClothPieces.of(k)
+	# livelier than Fish & Slips' (the user: "react and flap in the wind while skating"): the scarf
+	# catches more air and springs back less; the bobble swings instead of standing stiff
+	var table: Dictionary = pieces["table"]
+	table["scarf"]["face"] = 3.2
+	table["scarf"]["spring"] = 4.0
+	table["scarf"]["flutter"] = 1.4
+	table["hat"]["spring"] = 70.0
+	table["hat"]["gravity"] = 0.6
+	table["hat"]["face"] = 0.8
+	table["hat"]["swing"] = 45.0
+	cloth = Cloth.new()
+	_skeleton.add_child(cloth)
+	cloth.setup(pieces["table"], pieces["shapes"], pieces["feet"], main_cloth, cloth_number)
+	_dress()
 	# how high each foot bone sits over the ice in the rest pose (the soles flat on it)
-	var rest := global_transform.affine_inverse() * _skeleton.global_transform * _skeleton.get_bone_global_rest(_feet[0])
+	var rest := Transform3D(Basis(), Vector3(0, MODEL_LIFT, 0)) * _skeleton.transform * _skeleton.get_bone_global_rest(_feet[0])
 	_foot_rest = rest.origin.y
-	_set_state("fwd")
+	_clip = ""
+	_set_state(_loco_state())
+
+
+## What the cloth needs each step: the penguin's speed (the air it moves through is wind), and the
+## ground (down is toward the planet's centre).
+func _cloth_step() -> void:
+	if cloth == null:
+		return
+	cloth.feed(vel + up * rise, Vector3.ZERO, 1.0, up, maxf(height, 0.0))
 
 
 ## Clothing pieces in the model, by mesh name. Earmuffs, beanies and scarves only: no sweaters or
@@ -170,7 +221,8 @@ const PALETTE := [Color(0.88, 0.26, 0.24), Color(0.98, 0.84, 0.28), Color(0.22, 
 	Color(0.30, 0.70, 0.42), Color(0.62, 0.36, 0.80), Color(0.96, 0.56, 0.22), Color(0.95, 0.95, 0.97),
 	Color(0.20, 0.72, 0.74), Color(0.92, 0.48, 0.66)]
 
-## What it wears: {piece name: [main colour, second colour]} for each piece it has on.
+## What it wears: {piece name: [main colour, second colour]} for each piece it has on, and "kind": its
+## species (one of KINDS).
 var look := {"scarf": [PALETTE[0], PALETTE[1]], "beanie_bobble": [PALETTE[0], PALETTE[6]]}
 
 
@@ -180,8 +232,9 @@ static func random_look(seed_value: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var out := {}
+	var species: String = KINDS[rng.randi() % KINDS.size()]
 	if rng.randf() < 0.25:
-		return out
+		return {"kind": species}
 	while out.is_empty():
 		if rng.randf() < 0.65:
 			out["scarf"] = true
@@ -196,13 +249,18 @@ static func random_look(seed_value: int) -> Dictionary:
 		var a: Color = PALETTE[rng.randi() % PALETTE.size()]
 		var b: Color = PALETTE[rng.randi() % PALETTE.size()]
 		out[k] = [a, b]
+	out["kind"] = species
 	return out
 
 
-## A look as the arena sends it: [[piece index, colour index, colour index], ...].
+## A look as the arena sends it: [[piece index, colour index, colour index], ...]; the species rides
+## along as [7, its number in KINDS, 0] (the server takes pieces 0-7, numbers 0-15).
 static func look_to_net(l: Dictionary) -> Array:
 	var out := []
 	for k in l:
+		if k == "kind":
+			out.append([7, maxi(KINDS.find(l[k]), 0), 0])
+			continue
 		var cols: Array = l[k]
 		out.append([PIECES.find(k), maxi(PALETTE.find(cols[0]), 0), maxi(PALETTE.find(cols[1]), 0)])
 	return out
@@ -214,6 +272,8 @@ static func look_from_net(a: Variant) -> Dictionary:
 		for p in a:
 			if p is Array and p.size() == 3:
 				var piece := int(p[0])
+				if piece == 7:
+					out["kind"] = KINDS[int(p[1]) % KINDS.size()]
 				if piece >= 0 and piece < PIECES.size():
 					out[PIECES[piece]] = [PALETTE[int(p[1]) % PALETTE.size()], PALETTE[int(p[2]) % PALETTE.size()]]
 	return out
@@ -223,7 +283,10 @@ static func look_from_net(a: Variant) -> Dictionary:
 func dress(new_look: Dictionary) -> void:
 	look = new_look
 	if model:
-		_dress()
+		if kind() != _model_kind:
+			_make_model()
+		else:
+			_dress()
 
 
 func _dress() -> void:
@@ -233,7 +296,7 @@ func _dress() -> void:
 		look = look.duplicate()
 		look.erase("earmuffs")
 	var skel := model.get_node("penguin_rig/Skeleton3D")
-	var body_mat := _cel(BODY, false)
+	var body_mat := _cel(load("res://models/penguin/penguin_%s.png" % kind()), false)
 	(skel.get_node("penguin") as MeshInstance3D).set_surface_override_material(0, body_mat)
 	for piece in PIECES:
 		var mi := skel.get_node_or_null(piece) as MeshInstance3D
@@ -246,6 +309,24 @@ func _dress() -> void:
 			# solid colour for hats and earmuffs, a two-colour pattern for the scarf
 			m.set_shader_parameter(&"pattern_kind", 2 if piece == "scarf" else 1)
 			mi.set_surface_override_material(0, m)
+	# crested kinds (macaroni, royal): the loose crest, or tucked under a beanie or earmuffs' band
+	var head := "hat" if look.has("beanie") or look.has("beanie_bobble") else ("band" if look.has("earmuffs") else "")
+	for c in [["crest", ""], ["crest_tucked_hat", "hat"], ["crest_tucked_band", "band"]]:
+		var cm := skel.get_node_or_null(c[0]) as MeshInstance3D
+		if cm != null:
+			cm.visible = head == c[1]
+			cm.set_surface_override_material(0, body_mat)
+	# what of it moves: scarf tails, the bobble, a loose crest
+	if cloth != null:
+		var worn := []
+		if look.has("scarf"):
+			worn.append("scarf")
+		if look.has("beanie_bobble"):
+			worn.append("hat")
+		if head == "" and skel.has_node("crest"):
+			worn.append("crest")
+		cloth.wear(worn)
+		cloth.reset()
 
 
 func _cel(tex: Texture2D, clothes: bool, main_col := Color(0.88, 0.26, 0.24), second_col := Color(0.98, 0.84, 0.28)) -> ShaderMaterial:
@@ -459,6 +540,7 @@ func drive(delta: float, want: Vector3, pressed: Dictionary, held: Dictionary) -
 	_bump_obstacles()
 	_apply_transform(delta)
 	_feet_step(delta)
+	_cloth_step()
 
 
 func _skate() -> void:
@@ -916,3 +998,4 @@ func puppet_step(delta: float, time: float) -> void:
 	tree.get_root_motion_rotation()              # (its turns come in with the states)
 	_apply_transform(delta)
 	_feet_step(delta)
+	_cloth_step()

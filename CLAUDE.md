@@ -45,6 +45,8 @@ On the arcade as **Waddle Waltz** (2026-12-19). The user's calls since, in their
   Shavings carry some of the penguin's speed.
 - "they shouldnt be able to wear ear muffs and beanies at the same time" (enforced in `Skater._dress`, so
   network looks too) and "some should be wearing nothing" (a quarter bare: Claude's pick of the share).
+- "we should have all penguin types, and the scarves need cloth physics so that react and flap in the wind while
+  skating" (see "Decision: every kind of penguin, and cloth on the scarf and bobble").
 
 ## Bug: "it just starts glitching out" (fixed 2026-12-19)
 
@@ -184,6 +186,33 @@ knocking you over above 3.5 m/s, the evening sun with a cool fill and a starry v
   0.23 m/s at 1 m/s, was ~1.3). Walking speeds lowered to 1.1 / 2.0 m/s (Claude's pick: penguin legs can't
   plant faster without a frantic cadence).
 - Checked with `tests/anim_probe.gd` and a pose sheet of the new clips (`tools/look_skater.py`).
+
+### Decision: every kind of penguin, and cloth on the scarf and bobble (the user's calls; Claude's how)
+- The user (2026-12-19): "we should have all penguin types, and the scarves need cloth physics so that react
+  and flap in the wind while skating".
+- Kinds: Fish & Slips' nine (gentoo, adelie, chinstrap, emperor, king, little blue, macaroni, magellanic, royal).
+  Each kind's own body, rig and fitted clothes (its `tools/penguin_<kind>.blend`, copied to
+  `blend/species/penguin_<kind>_source.blend`) gets the same 43 clips from `tools/build_skater.py --kind=<kind>`:
+  the poses are worked out from each rig's own bones, so feet stay on the ice on the tiny and the tall ones
+  (checked per clip by `--check`; every kind's soles are 0.700 m under its origin). Output
+  `models/penguin/penguin_skater_<kind>.glb` (the gentoo keeps `penguin_skater.glb`); body textures
+  `models/penguin/penguin_<kind>.png`. Only the gentoo saves a built .blend (17 MB each); the others' editable form
+  is their source blend plus the script. Crested kinds show the loose crest, or Fish & Slips' tucked crests under a
+  beanie or earmuffs. `look["kind"]`; random looks pick a kind evenly; online it rides as piece 7 in the look
+  (`[7, kind number, 0]`, inside what the server already accepts). Online CPU penguins' looks are made in the game
+  from their id and name (the same in every game), so the game's rules (kinds, a quarter bare, no earmuffs with a
+  beanie) apply without a server change. A kind change rebuilds the model (`Skater._make_model`).
+  Web download: the .pck went from 7.3 to 11.1 MB.
+- Cloth: Fish & Slips' own cloth (`scripts/cloth.gd` + `cloth_pieces.gd`, copied; per-kind body shapes so tails
+  don't pass through the body; GameCommon bunting's way of working: Verlet chains on the scarf's two 3-bone tails
+  and the bobble's bone, run as a SkeletonModifier3D after the AnimationTree, the wearer's speed as wind, asleep
+  when still, half rate or off for far penguins). One change: gravity pulls against the ground's normal (toward
+  the planet's centre). Tuned livelier here (scarf catches more air and springs back less; the bobble swings).
+  Cost ~10-25 microseconds a penguin a frame. Not Godot's SoftBody3D (costly, and not for the web build) and not
+  SpringBoneSimulator3D (no per-kind body collision, no wind): the usual cheap way for web and phones is a few
+  bones moved by a small Verlet or spring solver.
+- Checked: `tests/kinds_look.gd` (all nine dressed, front and three-quarter), `tests/cloth_probe.gd` (tails move
+  back at speed and out in the air against the clip alone).
 
 ### Decision: the ice (Claude's pick)
 - What: the ice is a thin transparent shell (`ice_surface` in pond.glb) over real models of the bed and the frozen

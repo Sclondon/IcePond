@@ -62,12 +62,12 @@ func _ready() -> void:
 	PondFish.populate(self)
 	skater = Skater.new()
 	skater.name = "Skater"
+	skater.main_cloth = true
+	skater.look = _player_look()
 	add_child(skater)
 	skater.place(Vector3(0.1, 1.0, 0.25).normalized() * Planet.R_ICE, Vector3(0, 0, -1))
 	skater.scratch = trails.mark
 	skater.obstacles = skater_obstacles
-	skater.look = _player_look()
-	skater.dress(skater.look)
 	arena = Arena.new()
 	arena.world = self
 	arena.player = skater

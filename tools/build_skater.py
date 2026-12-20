@@ -4,6 +4,7 @@ feet (no skates: the user, 2026-12-19, "They shouldnt be wearing skates"), with 
 clip and the snow waddle keyframed on its rig.
 
     blender -b blend/penguin_gentoo_source.blend --python tools/build_skater.py [-- --check]
+    blender -b blend/species/penguin_<kind>_source.blend --python tools/build_skater.py -- --kind=<kind>
 
 Saves blend/penguin_skater.blend (editable) and models/penguin/penguin_skater.glb. The version
 with skates is retired in blend/retired/ and models/penguin/retired/.
@@ -33,6 +34,11 @@ from mathutils.bvhtree import BVHTree
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CHECK = "--check" in sys.argv
+# Which kind of penguin (all of Fish & Slips' kinds: the user, 2026-12-19, "we should have all penguin
+# types"). The gentoo writes penguin_skater.blend/.glb; the others only their .glb (the editable form is
+# their source blend plus this script: a built blend is 17 MB each).
+KIND = next((a[7:] for a in sys.argv if a.startswith("--kind=")), "gentoo")
+SUFFIX = "" if KIND == "gentoo" else "_" + KIND
 FPS = 24
 GROUND = -0.70
 TURNOUT = 18.0      # degrees the feet point out at rest; the clips straighten them
@@ -67,7 +73,8 @@ def lerp(a, b, k):
 
 # ------------------------------------------------------------------ scene clean-up
 
-KEEP = {"penguin", "scarf", "earmuffs", "hat", "penguin_rig"}     # not jumper, goggles, cape, skeleton
+KEEP = {"penguin", "scarf", "earmuffs", "hat", "penguin_rig",
+        "crest", "crest_tucked_hat", "crest_tucked_band"}     # not jumper, goggles, cape, skeleton
 for ob in list(bpy.data.objects):
     if ob.name not in KEEP:
         bpy.data.objects.remove(ob, do_unlink=True)
@@ -895,9 +902,10 @@ def main():
     lift = rest_lift()
     rig.animation_data.action = bpy.data.actions["idle"]
     bpy.context.scene.frame_set(0)
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, "blend", "penguin_skater.blend"), check_existing=False)
+    if KIND == "gentoo":
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, "blend", "penguin_skater.blend"), check_existing=False)
     rig.animation_data.action = None
-    out = os.path.join(ROOT, "models", "penguin", "penguin_skater.glb")
+    out = os.path.join(ROOT, "models", "penguin", "penguin_skater" + SUFFIX + ".glb")
     bpy.ops.object.select_all(action="DESELECT")
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB",
                               export_animations=True, export_animation_mode="ACTIONS",
